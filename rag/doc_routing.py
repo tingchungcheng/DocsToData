@@ -26,11 +26,11 @@ import math
 import re
 from dataclasses import dataclass, field
 
-TYPES = ("quotation", "po", "invoice", "other")
+TYPES = ("quotation", "po", "invoice", "request", "sr1", "sr3", "signoff", "other")
 
 # `2025-12-26_Quotation_Bitrise-v1`; the subject may itself contain `_`.
 _DISPLAY_NAME_RE = re.compile(
-    r"^(?P<date>\d{4}-\d{2}-\d{2})_(?P<type>Quotation|PO|Invoice|Other)_(?P<subject>.+?)(?:-v(?P<version>\d+))?$",
+    r"^(?P<date>\d{4}-\d{2}-\d{2})_(?P<type>Quotation|PO|Invoice|Request|SR1|SR3|SignOff|Other)_(?P<subject>.+?)(?:-v(?P<version>\d+))?$",
     re.I,
 )
 
@@ -40,14 +40,22 @@ _QUESTION_TYPE_PATTERNS = {
     # "PO" only in capitals so "po" inside other words or casual text doesn't count.
     "po": re.compile(r"\bP\.?O\.?s?\b|\bpurchase[\s_-]*orders?\b|採購單|采购单|訂單|订单"),
     "invoice": re.compile(r"\binvoices?\b|\binv\b|發票|发票", re.I),
+    "request": re.compile(r"\bproject\s+requests?\b|\brequest\s+forms?\b|需求單|需求单", re.I),
+    "sr1": re.compile(r"\bSR[\s-]?1\b|\bsoftware\s+review\s*1\b|\bUI\s+design\b", re.I),
+    "sr3": re.compile(r"\bSR[\s-]?3\b|\bsoftware\s+review\s*3\b|\btest\s+cases?\b|測試案例|测试用例", re.I),
+    "signoff": re.compile(r"\bsign[\s-]?offs?\b|驗收|验收", re.I),
 }
 
 # Same rules as backend/naming.py::guess_type_from_name, for names that do
 # not follow the display-name pattern (older uploads, manual renames).
 _NAME_TYPE_PATTERNS = [
+    ("signoff", re.compile(r"sign[\s_-]*off", re.I)),
+    ("sr3", re.compile(r"(^|[^a-z])sr[\s_-]?3([^0-9]|$)|software[\s_-]*review[\s_-]*3", re.I)),
+    ("sr1", re.compile(r"(^|[^a-z])sr[\s_-]?1([^0-9]|$)|software[\s_-]*review[\s_-]*1", re.I)),
     ("quotation", re.compile(r"quot|(^|[^a-z])(qt|qtn)([^a-z]|$)|報價|报价", re.I)),
     ("po", re.compile(r"(^|[^a-z])po([^a-z]|$)|purchase[\s_-]*order", re.I)),
     ("invoice", re.compile(r"invoice|(^|[^a-z])inv([^a-z]|$)", re.I)),
+    ("request", re.compile(r"request", re.I)),
 ]
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+|[一-鿿]+")
@@ -66,6 +74,8 @@ _STOPWORDS = {
     # Type words are handled by the type filter instead.
     "quotation", "quotations", "quote", "quotes", "qtn", "qt", "po", "pos",
     "purchase", "order", "orders", "invoice", "invoices", "inv", "other", "tax",
+    "project", "projects", "request", "requests", "form", "forms", "sr1", "sr3", "software",
+    "review", "reviews", "ui", "design", "test", "tests", "case", "cases", "sign", "off", "signoff",
 }
 
 

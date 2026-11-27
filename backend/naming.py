@@ -7,8 +7,10 @@ English: After upload, each PDF is renamed to
   (the date seen most often wins, with a bonus for labelled ones such as
   "Date:" / "Invoice date:"), else a date in the file name, else the
   upload date.
-- Type: Quotation / PO / Invoice / Other, from the document's heading, then
-  the original file name, then an optional hint from the UI.
+- Type: Quotation / PO / Invoice / Request (project request form) / SR1
+  (software review 1, UI design) / SR3 (software review 3, test cases) /
+  SignOff / Other, from the document's heading (the type named first wins),
+  then the original file name, then an optional hint from the UI.
 - Subject: the original file name with type words, dates, copy markers and
   version suffixes stripped. When that leaves nothing useful (e.g.
   "scan_0012.pdf"), the project / client named in the content is used.
@@ -26,7 +28,16 @@ import re
 from collections import Counter
 from datetime import date
 
-TYPE_LABELS = {"quotation": "Quotation", "po": "PO", "invoice": "Invoice", "other": "Other"}
+TYPE_LABELS = {
+    "quotation": "Quotation",
+    "po": "PO",
+    "invoice": "Invoice",
+    "request": "Request",
+    "sr1": "SR1",
+    "sr3": "SR3",
+    "signoff": "SignOff",
+    "other": "Other",
+}
 
 _MONTHS = {
     m: i
@@ -65,6 +76,10 @@ _DATE_LABEL_RE = re.compile(
 )
 
 _TYPE_HEADING = [
+    ("request", re.compile(r"\bproject\s+request\b|\brequest\s+form\b|需求單|需求单|專案申請|项目申请", re.I)),
+    ("sr1", re.compile(r"\bsoftware\s+review\s*(?:1|i)\b|\bSR[\s-]?1\b", re.I)),
+    ("sr3", re.compile(r"\bsoftware\s+review\s*(?:3|iii)\b|\bSR[\s-]?3\b", re.I)),
+    ("signoff", re.compile(r"\bsign[\s-]?off\b|驗收|验收", re.I)),
     ("quotation", re.compile(r"\bquotation\b|\bquote\b|報價|报价", re.I)),
     ("po", re.compile(r"\bpurchase\s+order\b|採購單|采购单", re.I)),
     ("invoice", re.compile(r"\binvoice\b|發票|发票", re.I)),
@@ -73,6 +88,8 @@ _TYPE_HEADING = [
 # Words that describe the type or the file, not the subject.
 _NOISE_WORDS = re.compile(
     r"\b(?:quotations?|quotes?|qtn|qt|invoices?|inv|tax|purchase[\s_-]*orders?|po|"
+    r"project|requests?|forms?|sr[\s_-]?[13]|software[\s_-]*review(?:[\s_-]*[13])?|sign[\s_-]*off|"
+    r"ui[\s_-]*design|test[\s_-]*cases?|"
     r"copy|final|draft|scan(?:ned)?|signed|new|untitled|document|doc|file|pdf|img|image)\b",
     re.I,
 )
@@ -92,12 +109,20 @@ def guess_type_from_name(name: str) -> str:
     """Same rules as `guessDocType` in frontend/js/commands.js."""
 
     n = name.lower()
+    if re.search(r"sign[\s_-]*off", n):
+        return "signoff"
+    if re.search(r"(^|[^a-z])sr[\s_-]?3([^0-9]|$)|software[\s_-]*review[\s_-]*3", n):
+        return "sr3"
+    if re.search(r"(^|[^a-z])sr[\s_-]?1([^0-9]|$)|software[\s_-]*review[\s_-]*1", n):
+        return "sr1"
     if re.search(r"quot|(^|[^a-z])(qt|qtn)([^a-z]|$)|報價|报价", n):
         return "quotation"
     if re.search(r"(^|[^a-z])po([^a-z]|$)|purchase[\s_-]*order", n):
         return "po"
     if re.search(r"invoice|(^|[^a-z])inv([^a-z]|$)", n):
         return "invoice"
+    if "request" in n:
+        return "request"
     return "other"
 
 
@@ -105,9 +130,11 @@ def detect_type(text: str, original_name: str, hint: str | None = None) -> str:
     """Document heading first, then the file name, then the UI hint."""
 
     heading = text[:400]
-    for doc_type, pattern in _TYPE_HEADING:
-        if pattern.search(heading):
-            return doc_type
+    # The type the document names first is its title; later mentions are
+    # references ("as per the project request", "SR1 approved").
+    found = [(m.start(), doc_type) for doc_type, p in _TYPE_HEADING if (m := p.search(heading))]
+    if found:
+        return min(found)[1]
     from_name = guess_type_from_name(original_name)
     if from_name != "other":
         return from_name

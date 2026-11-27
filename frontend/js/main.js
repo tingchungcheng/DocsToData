@@ -9,12 +9,13 @@ import { t } from "./i18n.js";
 import { activateLibrary, initLibrary } from "./library.js";
 import { introSequence } from "./motion.js";
 import { goToView, initNav, onViewChange, setNavGuard } from "./nav.js";
+import { activateProjects, initProjects } from "./projects.js";
 import { initSettings, onSettingsChange, showSettingsTab } from "./settings.js";
 import { isGuest } from "./guest.js";
 import { currentProvider, onProviderChange } from "./state.js";
 import { showToast } from "./toast.js";
 import { initTeach } from "./teach.js";
-import { activateUploadRag, initUploadRag, newChat } from "./uploadRag.js";
+import { activateUploadRag, askAboutDocuments, initUploadRag, newChat } from "./uploadRag.js";
 
 function updateLocalBadge() {
   const local = currentProvider() === "ollama";
@@ -34,12 +35,14 @@ async function bootstrap() {
   initTeach();
   initHistory();
   initLibrary();
+  initProjects({ onAsk: askAboutDocuments });
   initEvaluation();
 
   onViewChange((viewName) => {
     if (viewName === "rag") activateUploadRag();
     if (viewName === "history") activateHistory();
     if (viewName === "library") activateLibrary();
+    if (viewName === "projects") activateProjects();
     if (viewName === "evaluation") activateEvaluation();
     if (viewName === "auth") showSettingsTab("profile");
     if (viewName === "auth" || viewName === "settings") refreshAuthUi();
@@ -47,7 +50,7 @@ async function bootstrap() {
   // Screens that call the backend need a signed-in user when sign-in is
   // turned on. Signed-out users go to the sign-in panel instead of seeing
   // "Missing bearer token", and come back to the screen after signing in.
-  const PROTECTED_VIEWS = new Set(["rag", "history", "library", "evaluation"]);
+  const PROTECTED_VIEWS = new Set(["rag", "history", "library", "projects", "evaluation"]);
   const needsSignIn = () => isAuthEnabled() && !isSignedIn() && !isGuest();
   let lastPrompt = 0;
   const promptSignIn = () => {

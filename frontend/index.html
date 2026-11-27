@@ -50,6 +50,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /></svg>
             <span data-i18n="nav.library">Library</span>
           </button>
+          <button class="nav-link" data-view="projects" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="5" height="16" rx="1.5" /><rect x="9.5" y="4" width="5" height="11" rx="1.5" /><rect x="15.5" y="4" width="5" height="7" rx="1.5" /></svg>
+            <span data-i18n="nav.projects">Projects</span>
+          </button>
           <button class="nav-link" data-view="evaluation" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
             <span data-i18n="nav.evaluation">Evaluation</span>
@@ -80,7 +84,9 @@
           <div id="userBadge" class="user-badge hidden">
             <span class="user-avatar" id="userAvatar">U</span>
             <span class="user-name" id="userName">User</span>
-            <button id="topbarSignOutBtn" class="btn btn-ghost btn-sm" type="button">Sign out</button>
+            <button id="topbarSignOutBtn" class="btn btn-ghost btn-sm signout-icon-btn" type="button" title="Sign out" aria-label="Sign out">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4H6.5A1.5 1.5 0 0 0 5 5.5v13A1.5 1.5 0 0 0 6.5 20H14" /><path d="M10 12h10M16.5 8.5 20 12l-3.5 3.5" /></svg>
+            </button>
           </div>
           <button id="topbarSignInBtn" class="btn btn-primary btn-sm hidden" type="button" data-i18n="auth.signIn">Sign in</button>
         </div>
@@ -133,18 +139,18 @@
                   <div class="starter-grid" id="starterGrid">
                     <button class="starter" type="button" data-starter="compare">
                       <span class="starter-icon">⇄</span>
-                      <span class="starter-title" data-i18n="starter.compare.title">Compare quotations</span>
-                      <span class="starter-body" data-i18n="starter.compare.body">See which vendor is better, and why.</span>
+                      <span class="starter-title" data-i18n="starter.compare.title">Compare documents</span>
+                      <span class="starter-body" data-i18n="starter.compare.body">Pros, cons and price side by side, with a pick.</span>
                     </button>
-                    <button class="starter" type="button" data-starter="extract">
-                      <span class="starter-icon">⧉</span>
-                      <span class="starter-title" data-i18n="starter.extract.title">Extract a PO or invoice</span>
-                      <span class="starter-body" data-i18n="starter.extract.body">Pull out totals, dates and line items.</span>
+                    <button class="starter" type="button" data-starter="summarize">
+                      <span class="starter-icon">≡</span>
+                      <span class="starter-title" data-i18n="starter.summarize.title">Summarize documents</span>
+                      <span class="starter-body" data-i18n="starter.summarize.body">Get the key points as a report you can download.</span>
                     </button>
                     <button class="starter" type="button" data-starter="plan">
                       <span class="starter-icon">☰</span>
-                      <span class="starter-title" data-i18n="starter.plan.title">Plan the next steps</span>
-                      <span class="starter-body" data-i18n="starter.plan.body">Turn a pile of documents into a to-do list.</span>
+                      <span class="starter-title" data-i18n="starter.plan.title">Plan a project</span>
+                      <span class="starter-body" data-i18n="starter.plan.body">Summarize a request form, get next steps and a board card.</span>
                     </button>
                   </div>
                 </div>
@@ -249,6 +255,27 @@
               </div>
 
               <div class="card-grid" id="libraryGrid"></div>
+            </div>
+          </section>
+
+          <!-- Projects board ----------------------------------------- -->
+          <section class="view" id="view-projects" data-view="projects">
+            <div class="view-inner view-inner-wide">
+              <div class="view-header">
+                <p class="eyebrow" data-i18n="projects.eyebrow">Delivery</p>
+                <h1 class="display" data-i18n="projects.title">Projects</h1>
+                <p class="subtitle" data-i18n="projects.sub">Each project moves from request form to sign-off. Drag a card to move it, click it to see its documents.</p>
+              </div>
+
+              <div class="library-toolbar">
+                <span class="library-count" id="projectsCount">0 projects</span>
+              </div>
+
+              <div id="projectsEmpty" class="empty-state hidden">
+                <p data-i18n="projects.empty">No projects yet. Upload a project request form, or run #plan on one in Chat.</p>
+              </div>
+
+              <div class="board" id="projectsBoard"></div>
             </div>
           </section>
 

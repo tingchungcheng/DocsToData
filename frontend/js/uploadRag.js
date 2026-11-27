@@ -1,11 +1,10 @@
 // Chat view: one conversation over your PDFs, with "#" tools.
 //
-//   #ask        plain question (default)
-//   #compare    compare quotations and recommend a vendor
-//   #extract    pull structured fields out of a PO or invoice
+//   (no tool)   plain question
 //   #summarize  build a downloadable summary report
-//   #plan       step-by-step plan using the documents
-//   #action     save the latest result into a local folder
+//   #compare    compare 2+ documents: pros, cons, price, recommendation
+//   #plan       summarize a project request form, recommend next steps and
+//               add or update its card on the Projects board (projects.js)
 //
 // Every tool is a prompt over the existing /query RAG endpoint, so it runs on
 // whichever model is selected (Ollama by default, fully local). Results are
@@ -17,11 +16,13 @@
 
 import { api, ApiError, notifyAuthRequired } from "./api.js";
 import { getAccessToken } from "./auth.js";
-import { COMMANDS, DOC_TYPES, findCommand, guessDocType, parseCommand, parseJsonAnswer } from "./commands.js";
+import { DOC_TYPES, MENU_COMMANDS, findCommand, guessDocType, parseCommand, parseJsonAnswer } from "./commands.js";
 import { API_BASE_URL } from "./config.js";
 import { blockIfGuest, getGuestData, isGuest } from "./guest.js";
 import { getLanguage, t } from "./i18n.js";
 import { renderMarkdown } from "./markdown.js";
+import { goToView } from "./nav.js";
+import { upsertProjectFromPlan } from "./projects.js";
 import { countUp, heroIn, messageIn, popIn, staggerIn } from "./motion.js";
 import {
   appendMessage,
@@ -248,6 +249,19 @@ function setAllDocumentSelection(checked) {
   renderContextRow();
 }
 
+/** Open the chat with exactly these documents selected (Projects board). */
+export async function askAboutDocuments(names) {
+  // Load the list first, or the first load would select everything again.
+  if (!allDocuments().length) await refreshDocuments().catch(() => {});
+  const sel = selectedSet();
+  sel.clear();
+  for (const name of names) sel.add(name);
+  updateDocumentsBtnLabel();
+  renderContextRow();
+  goToView("rag");
+  questionInput.focus();
+}
+
 /** Carry a renamed document's type and selection over to its new name. */
 export async function renameDocumentLocally(oldName, newName) {
   if (docTypes[oldName]) {
@@ -322,7 +336,7 @@ function renderContextRow() {
   }
 
   const types = new Set(docs.map(docTypeOf));
-  const suggested = COMMANDS.filter((c) => c.docTypes.some((d) => types.has(d)) && c.id !== "action");
+  const suggested = MENU_COMMANDS.filter((c) => c.suggest?.(docs, types));
   if (suggested.length && !activeCommand) {
     const sep = document.createElement("span");
     sep.className = "context-sep";
@@ -351,7 +365,7 @@ function renderContextRow() {
 function menuMatches() {
   const m = /^#([a-z]*)$/i.exec(questionInput.value.trim());
   const prefix = m ? m[1].toLowerCase() : "";
-  return COMMANDS.filter((c) => c.id.startsWith(prefix));
+  return MENU_COMMANDS.filter((c) => c.id.startsWith(prefix));
 }
 
 function renderCommandMenu(forceOpen = false) {
@@ -360,7 +374,7 @@ function renderCommandMenu(forceOpen = false) {
     hideCommandMenu();
     return;
   }
-  const items = forceOpen && !typingHash ? COMMANDS : menuMatches();
+  const items = forceOpen && !typingHash ? MENU_COMMANDS : menuMatches();
   if (!items.length) {
     hideCommandMenu();
     return;
@@ -384,10 +398,13 @@ function renderCommandMenu(forceOpen = false) {
     desc.className = "command-desc";
     desc.textContent = t(`cmd.${cmd.id}`);
     row.append(icon, name, desc);
-    if (cmd.docTypes.length && cmd.id !== "action") {
+    const fitsText = cmd.minDocs
+      ? t("cmd.minDocs", { count: cmd.minDocs })
+      : cmd.docTypes.map((d) => t(`doc.${d}`)).join(" · ");
+    if (fitsText) {
       const fits = document.createElement("span");
       fits.className = "command-fits";
-      fits.textContent = cmd.docTypes.length > 3 ? "" : cmd.docTypes.map((d) => t(`doc.${d}`)).join(" · ");
+      fits.textContent = fitsText;
       row.appendChild(fits);
     }
     row.addEventListener("mousedown", (e) => {
@@ -636,6 +653,9 @@ function renderMessage(msg, { animate = true } = {}) {
     if (msg.result) {
       actions.appendChild(actionButton(t("chat.saveResult"), () => saveResult(msg.result), "primary"));
     }
+    if (msg.project) {
+      actions.appendChild(actionButton(t("chat.openBoard"), () => goToView("projects"), "primary"));
+    }
     if (msg.command === "summarize") {
       actions.appendChild(actionButton(t("chat.openReport"), () => showReport(buildReportText(msg.text))));
     }
@@ -784,14 +804,13 @@ function safeName(s) {
  * ({ docs, auto: false }) after the answer used the wrong PDF.
  */
 async function runTool(cmd, text, signal, retry = null) {
-  if (cmd.local) {
-    if (lastResult) await saveResult(lastResult);
-    else system(t("chat.nothingToSave"));
-    return;
-  }
   if (!ensureDocumentsSelected()) return;
 
   const docs = retry ? retry.docs : targetDocuments(cmd);
+  if (docs.length < (cmd.minDocs || 1)) {
+    system(t("chat.needMoreDocs", { count: cmd.minDocs || 1 }));
+    return;
+  }
   const filterNeeded = docs.length < allDocuments().length;
   const settings = getSettings();
   const question = cmd.build({
@@ -832,41 +851,38 @@ async function runTool(cmd, text, signal, retry = null) {
     asked: { command: cmd.id, text },
   };
 
-  if (cmd.id === "extract") {
-    const parsed = parseJsonAnswer(answer);
-    const said = String(parsed?.document_type || "").toLowerCase();
-    const fromModel = said.includes("invoice") ? "invoice" : /purchase|\bpo\b/.test(said) ? "po" : null;
-    const fromFile = docTypeOf(used.docs[0]);
-    const docType = fromModel || (fromFile === "other" || fromFile === "quotation" ? "invoice" : fromFile);
+  if (cmd.project) {
+    const plan = parseJsonAnswer(answer);
+    const { card, created } = upsertProjectFromPlan({ docs: used.docs, plan, text });
+    const body = plan ? planMarkdown(plan) : answer;
     const result = {
-      docType,
-      filename: `${safeName(parsed?.document_number || used.docs[0])}.json`,
-      format: "json",
-      content: parsed ? JSON.stringify({ ...parsed, _sources: used.docs }, null, 2) : answer,
+      docType: "request",
+      filename: `plan-${safeName(card.name)}-${stamp()}.md`,
+      format: "md",
+      content: `# Project plan: ${card.name}\n\nDocuments: ${used.docs.join(", ")}\n\n${body}\n`,
     };
-    if (!parsed) result.filename = result.filename.replace(/\.json$/, ".md");
-    if (!parsed) result.format = "md";
     lastResult = result;
     addMessage({
       role: "bot",
       command: cmd.id,
-      text: parsed ? "" : answer,
-      card: { type: "extract", data: parsed, docType, sources: used.docs },
+      text: body,
       result,
+      project: { id: card.id, name: card.name },
       teach: trace,
       used,
     });
+    system(t(created ? "chat.boardAdded" : "chat.boardUpdated", { name: card.name, stage: t(`stage.${card.stage}`) }));
     return;
   }
 
   if (cmd.id === "compare" || cmd.id === "summarize") {
-    const docType = cmd.id === "compare" ? "quotation" : docTypeOf(used.docs[0]);
+    const docType = docTypeOf(used.docs[0]);
     const body = cmd.id === "summarize" ? buildReportText(answer) : answer;
     const result = {
       docType,
       filename: `${cmd.id === "compare" ? "comparison" : "summary"}-${stamp()}.md`,
       format: "md",
-      content: `# ${cmd.id === "compare" ? "Quotation comparison" : "Summary"}\n\nDocuments: ${used.docs.join(", ")}\n\n${body}\n`,
+      content: `# ${cmd.id === "compare" ? "Comparison" : "Summary"}\n\nDocuments: ${used.docs.join(", ")}\n\n${body}\n`,
     };
     lastResult = result;
     addMessage({ role: "bot", command: cmd.id, text: answer, result, teach: trace, used });
@@ -875,6 +891,22 @@ async function runTool(cmd, text, signal, retry = null) {
   }
 
   addMessage({ role: "bot", command: cmd.id, text: answer, teach: trace, used });
+}
+
+/** Turn the #plan JSON into the chat answer. */
+function planMarkdown(plan) {
+  const list = (items) => (Array.isArray(items) ? items.filter(Boolean).map((x) => `- ${x}`).join("\n") : "");
+  const steps = Array.isArray(plan.next_steps) ? plan.next_steps.filter(Boolean).map((x, i) => `${i + 1}. ${x}`).join("\n") : "";
+  return [
+    `### ${plan.project_name || t("chat.planUntitled")}`,
+    plan.client ? `**${t("chat.planClient")}:** ${plan.client}` : "",
+    plan.summary || "",
+    list(plan.requirements) ? `**${t("chat.planRequirements")}**\n${list(plan.requirements)}` : "",
+    list(plan.risks) ? `**${t("chat.planRisks")}**\n${list(plan.risks)}` : "",
+    steps ? `**${t("chat.planNextSteps")}**\n${steps}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
 }
 
 function pagesByDocument(citations) {
@@ -1293,9 +1325,10 @@ export function initUploadRag() {
     autoResize();
     // "#compare " typed in full turns into the pill.
     const m = /^#([a-z]+)\s$/i.exec(questionInput.value);
-    if (m && findCommand(m[1].toLowerCase())) {
+    const typed = m && MENU_COMMANDS.find((c) => c.id === m[1].toLowerCase());
+    if (typed) {
       questionInput.value = "";
-      setActiveCommand(findCommand(m[1].toLowerCase()));
+      setActiveCommand(typed);
       hideCommandMenu();
       return;
     }
@@ -1332,6 +1365,9 @@ export function initUploadRag() {
   });
   questionInput.addEventListener("blur", () => setTimeout(hideCommandMenu, 120));
 
+  // Keep focus in the textarea: a blur here would close the menu again a
+  // moment after the click opened it, so short clicks seemed to do nothing.
+  hashBtn.addEventListener("mousedown", (e) => e.preventDefault());
   hashBtn.addEventListener("click", () => {
     questionInput.focus();
     if (menuOpen()) hideCommandMenu();

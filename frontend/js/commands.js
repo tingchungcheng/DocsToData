@@ -4,15 +4,46 @@
 // /query RAG endpoint. Nothing here talks to the network: the chat view
 // (uploadRag.js) owns the calls, this module only describes the tools.
 
-export const DOC_TYPES = ["quotation", "po", "invoice", "other"];
+export const DOC_TYPES = ["quotation", "po", "invoice", "request", "sr1", "sr3", "signoff", "other"];
+
+/** Columns of the Projects board, in order. Each is also a document type. */
+export const PROJECT_STAGES = ["request", "sr1", "sr3", "signoff"];
 
 /** Best-effort guess of a document's type from its file name. */
 export function guessDocType(fileName = "") {
   const n = fileName.toLowerCase();
+  if (/sign[\s_-]*off/.test(n)) return "signoff";
+  if (/(^|[^a-z])sr[\s_-]?3([^0-9]|$)|software[\s_-]*review[\s_-]*3/.test(n)) return "sr3";
+  if (/(^|[^a-z])sr[\s_-]?1([^0-9]|$)|software[\s_-]*review[\s_-]*1/.test(n)) return "sr1";
   if (/quot|(^|[^a-z])(qt|qtn)([^a-z]|$)/.test(n)) return "quotation";
   if (/(^|[^a-z])po([^a-z]|$)|purchase[\s_-]*order/.test(n)) return "po";
   if (/invoice|(^|[^a-z])inv([^a-z]|$)/.test(n)) return "invoice";
+  if (/request/.test(n)) return "request";
   return "other";
+}
+
+/** Names follow `YYYY-MM-DD_Type_Subject-vN` (backend/naming.py). */
+const TYPE_FROM_LABEL = {
+  quotation: "quotation",
+  po: "po",
+  invoice: "invoice",
+  request: "request",
+  sr1: "sr1",
+  sr3: "sr3",
+  signoff: "signoff",
+  other: "other",
+};
+
+/** Read date, type and subject out of an auto-generated document name. */
+export function parseDocName(name = "") {
+  const m = /^(\d{4}-\d{2}-\d{2})_([^_]+)_(.+?)(?:-v(\d+))?$/.exec(name.replace(/\.pdf$/i, ""));
+  if (!m) return { date: null, type: guessDocType(name), subject: "", version: null };
+  return {
+    date: m[1],
+    type: TYPE_FROM_LABEL[m[2].toLowerCase()] || guessDocType(name),
+    subject: m[3],
+    version: m[4] ? Number(m[4]) : null,
+  };
 }
 
 const LANGUAGE_HINT = {
@@ -29,66 +60,30 @@ function docList(docs) {
   return docs.length ? ` Only use these documents: ${docs.join(", ")}.` : "";
 }
 
-export const EXTRACT_FIELDS = [
-  "document_type",
-  "document_number",
-  "document_date",
-  "vendor",
-  "buyer",
-  "currency",
-  "line_items",
-  "subtotal",
-  "tax",
-  "total",
-  "payment_terms",
-];
+export const PLAN_FIELDS = ["project_name", "client", "summary", "requirements", "risks", "next_steps"];
 
 /**
- * The tools a user can call with "#name". `docTypes` lists the document
- * types a tool is meant for; the chat uses it to suggest tools.
+ * The tools a user can call with "#name". `docTypes` narrows which selected
+ * documents a tool reads (empty = all of them), `minDocs` is how many it
+ * needs, and `suggest` says when the chat offers it as a chip. "ask" is the
+ * plain question used when no tool is picked; it is not in the # menu.
  */
 export const COMMANDS = [
   {
     id: "ask",
     icon: "?",
     intent: "qa",
+    hidden: true,
     docTypes: [],
     build: ({ text, docs, lang }) => `${text}${docList(docs)}${languageHint(lang)}`,
-  },
-  {
-    id: "compare",
-    icon: "⇄",
-    intent: "compare",
-    docTypes: ["quotation"],
-    build: ({ text, docs, lang, currency }) =>
-      "Compare the vendor quotations side by side. For each vendor list: total price, " +
-      "key line items, delivery or timeline, payment terms, validity and anything excluded. " +
-      `Show amounts in ${currency} where the document allows. ` +
-      "Then say clearly which vendor is the better choice and why, in 2-4 bullet points." +
-      (text ? ` Extra focus from the user: ${text}.` : "") +
-      docList(docs) +
-      languageHint(lang),
-  },
-  {
-    id: "extract",
-    icon: "⧉",
-    intent: "qa",
-    docTypes: ["po", "invoice"],
-    structured: true,
-    build: ({ text, docs }) =>
-      "Extract the key fields from the purchase order or invoice. Reply with ONLY one JSON " +
-      `object, no prose, using these keys: ${EXTRACT_FIELDS.join(", ")}. ` +
-      "line_items is an array of objects with description, quantity, unit_price, amount. " +
-      "Use numbers for amounts and null for anything not in the document." +
-      (text ? ` Extra instruction: ${text}.` : "") +
-      docList(docs),
   },
   {
     id: "summarize",
     icon: "≡",
     intent: "summarize",
-    docTypes: ["quotation", "po", "invoice", "other"],
+    docTypes: [],
     report: true,
+    suggest: (docs) => docs.length > 0,
     build: ({ text, docs, lang }) =>
       "Summarize the documents. Include parties, amounts and totals, dates and timeline, " +
       "scope or line items, and anything that needs attention." +
@@ -97,24 +92,43 @@ export const COMMANDS = [
       languageHint(lang),
   },
   {
-    id: "plan",
-    icon: "☰",
-    intent: "qa",
+    id: "compare",
+    icon: "⇄",
+    intent: "compare",
     docTypes: [],
-    build: ({ text, docs, lang }) =>
-      `Using the documents as context, write a short numbered step-by-step plan for: ${
-        text || "processing these documents"
-      }. For each step name the document and the data it needs.` +
+    minDocs: 2,
+    suggest: (docs) => docs.length >= 2,
+    build: ({ text, docs, lang, currency }) =>
+      "Compare the documents side by side. For each document give: what it offers or covers, " +
+      "pros, cons, price or cost, timeline or delivery, payment and other terms, and risks or exclusions. " +
+      `Show amounts in ${currency} where the document allows. ` +
+      "Then add a short markdown table of the key differences, and say clearly which option is the " +
+      "better choice and why, in 2-4 bullet points." +
+      (text ? ` Extra focus from the user: ${text}.` : "") +
       docList(docs) +
       languageHint(lang),
   },
   {
-    id: "action",
-    icon: "↧",
-    local: true,
-    docTypes: ["po", "invoice", "quotation"],
+    id: "plan",
+    icon: "☰",
+    intent: "qa",
+    docTypes: ["request"],
+    project: true,
+    suggest: (docs, types) => types.has("request"),
+    build: ({ text, docs, lang }) =>
+      "Read the project request form. Reply with ONLY one JSON object, no prose, using these keys: " +
+      `${PLAN_FIELDS.join(", ")}. project_name and client are short strings. summary is 2-4 sentences ` +
+      "on what the project is, who asked for it, the budget and the deadline. requirements, risks and " +
+      "next_steps are arrays of short strings; next_steps are the concrete actions to take now to move " +
+      "the project towards Software review 1 (UI design). Use null for anything not in the document." +
+      (text ? ` Extra instruction: ${text}.` : "") +
+      docList(docs) +
+      (languageHint(lang) ? ` Write the string values in the user's language.${languageHint(lang)}` : ""),
   },
 ];
+
+/** The tools shown in the # menu. */
+export const MENU_COMMANDS = COMMANDS.filter((c) => !c.hidden);
 
 export function findCommand(id) {
   return COMMANDS.find((c) => c.id === id) || null;
