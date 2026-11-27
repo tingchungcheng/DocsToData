@@ -27,6 +27,7 @@ import { countUp, heroIn, messageIn, popIn, staggerIn } from "./motion.js";
 import {
   appendMessage,
   createSession,
+  deleteSession,
   getSession,
   listSessions,
   onSessionsChange,
@@ -726,6 +727,16 @@ export function newChat() {
   questionInput.focus();
 }
 
+/**
+ * #clear: empty the current chat and drop it from Recent and History. The
+ * selected PDFs are kept, so the next question still uses them.
+ */
+function clearChat() {
+  if (session.title) deleteSession(session.id);
+  newChat();
+  showToast(t("chat.cleared"));
+}
+
 export function openSession(id) {
   const found = getSession(id);
   if (!found) return;
@@ -1105,7 +1116,8 @@ async function saveResult(result) {
 async function submit() {
   if (busy) return;
   hideCommandMenu();
-  if (blockIfGuest("Sign in to ask questions. You're viewing sample data as a guest.")) return;
+  const clearing = (activeCommand || parseCommand(questionInput.value).command)?.id === "clear";
+  if (!clearing && blockIfGuest("Sign in to ask questions. You're viewing sample data as a guest.")) return;
 
   const raw = questionInput.value.trim();
   let cmd = activeCommand;
@@ -1118,6 +1130,10 @@ async function submit() {
   if (!cmd && !text) return;
   cmd = cmd || findCommand("ask");
   if (cmd.id === "ask" && !text) return;
+  if (cmd.id === "clear") {
+    clearChat();
+    return;
+  }
 
   questionInput.value = "";
   autoResize();

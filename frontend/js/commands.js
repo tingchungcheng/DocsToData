@@ -92,6 +92,20 @@ export const COMMANDS = [
       languageHint(lang),
   },
   {
+    id: "bruh",
+    icon: "☺",
+    intent: "summarize",
+    docTypes: [],
+    build: ({ text, docs, lang }) =>
+      "Explain what these documents are about like you are telling a friend who has never seen them. " +
+      "Use plain everyday words, short sentences and no jargon; if you must use a term, say what it means. " +
+      "Keep it short: a one-line gist, then 3-5 simple bullet points with the things that matter most " +
+      "(who, what, how much, when). No tables and no headings." +
+      (text ? ` The user especially wants to know: ${text}.` : "") +
+      docList(docs) +
+      languageHint(lang),
+  },
+  {
     id: "compare",
     icon: "⇄",
     intent: "compare",
@@ -124,6 +138,13 @@ export const COMMANDS = [
       (text ? ` Extra instruction: ${text}.` : "") +
       docList(docs) +
       (languageHint(lang) ? ` Write the string values in the user's language.${languageHint(lang)}` : ""),
+  },
+  {
+    // Runs in the browser only: wipes the current chat, keeps the selected documents.
+    id: "clear",
+    icon: "⌫",
+    local: true,
+    docTypes: [],
   },
 ];
 
