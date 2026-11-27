@@ -1175,6 +1175,77 @@ select {
     box-shadow var(--duration-base) var(--ease-standard);
 }
 
+/* Drag-and-drop upload: a dashed frame over the chat, and the composer
+   lights up like it has focus. */
+.view-chat {
+  position: relative;
+}
+
+.chat-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  border: 2px dashed var(--color-primary);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--color-bg) 82%, transparent);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--duration-fast) var(--ease-standard),
+    visibility var(--duration-fast) var(--ease-standard);
+}
+
+.view-chat.is-dropping .chat-drop-overlay {
+  opacity: 1;
+  visibility: visible;
+}
+
+.chat-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 340px;
+  text-align: center;
+  color: var(--color-text);
+}
+
+.chat-drop-card svg {
+  width: 40px;
+  height: 40px;
+  padding: 8px;
+  border-radius: 50%;
+  background: var(--color-primary-soft);
+  stroke: var(--color-primary);
+  stroke-width: 2;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.chat-drop-title {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.chat-drop-body {
+  font-size: 13px;
+  color: var(--color-text-muted);
+}
+
+.view-chat.is-dropping .composer {
+  border-color: var(--color-primary);
+  box-shadow:
+    var(--shadow-md),
+    0 0 0 4px var(--color-primary-soft);
+}
+
 .composer:focus-within {
   border-color: var(--color-primary);
   box-shadow:

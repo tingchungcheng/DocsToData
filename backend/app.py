@@ -679,6 +679,22 @@ def query(req: QueryRequest, user: dict[str, Any] = Depends(get_current_user)) -
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+IMAGE_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+
+
+def _image_to_pdf(data: bytes, suffix: str, dest: Path) -> None:
+    """Wrap an uploaded image in a one-page PDF so it goes through OCR."""
+
+    import fitz  # PyMuPDF
+
+    try:
+        with fitz.open(stream=data, filetype=suffix.lstrip(".")) as img:
+            pdf_bytes = img.convert_to_pdf()
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"could not read image: {exc}") from exc
+    dest.write_bytes(pdf_bytes)
+
+
 @app.post("/ingest-upload")
 def ingest_upload(
     provider: str = Form("ollama"),
@@ -725,12 +741,18 @@ def ingest_upload(
                 raise HTTPException(status_code=400, detail="missing filename")
 
             safe_name = Path(file.filename).name
-            if not safe_name.lower().endswith(".pdf"):
-                raise HTTPException(status_code=400, detail=f"only PDF files are supported: {safe_name}")
+            suffix = Path(safe_name).suffix.lower()
+            if suffix != ".pdf" and suffix not in IMAGE_UPLOAD_EXTS:
+                raise HTTPException(status_code=400, detail=f"only PDF or image files are supported: {safe_name}")
 
             incoming = UPLOAD_DIR / f".incoming-{uuid.uuid4().hex}.pdf"
-            with incoming.open("wb") as out:
-                shutil.copyfileobj(file.file, out)
+            if suffix == ".pdf":
+                with incoming.open("wb") as out:
+                    shutil.copyfileobj(file.file, out)
+            else:
+                # A photo or screenshot becomes an image-only PDF, which the
+                # parser then reads with OCR like any scanned page.
+                _image_to_pdf(file.file.read(), suffix, incoming)
 
             doc_type = naming.guess_type_from_name(safe_name)
             if auto_rename:
@@ -741,7 +763,7 @@ def ingest_upload(
                 )
                 stored_name = f"{display_name}.pdf"
             else:
-                stored_name = safe_name
+                stored_name = f"{Path(safe_name).stem}.pdf"
             saved_path = UPLOAD_DIR / stored_name
             incoming.replace(saved_path)
             existing.add(saved_path.stem)

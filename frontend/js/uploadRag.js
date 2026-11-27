@@ -1187,7 +1187,7 @@ async function ingestFiles(fileList) {
     const ingested = Array.isArray(json.ingest) ? json.ingest : [json.ingest];
     for (const item of ingested) {
       if (item.doc_type) docTypes[item.source] = item.doc_type;
-      const renamed = item.original_name && item.original_name.replace(/\.pdf$/i, "") !== item.source;
+      const renamed = item.original_name && item.original_name.replace(/\.[^.]+$/, "") !== item.source;
       addMessage({
         role: "system",
         text: t(renamed ? "chat.ingestedRenamed" : "chat.ingested", {
@@ -1201,7 +1201,7 @@ async function ingestFiles(fileList) {
     }
     saveDocTypes();
     if (teach) playTeach(ingested[0]?.teach);
-    showToast(`Indexed ${files.length} PDF(s)`, "success");
+    showToast(`Indexed ${files.length} file(s)`, "success");
   } catch (err) {
     if (teach) failTeach(err.message);
     throw err;
@@ -1209,6 +1209,99 @@ async function ingestFiles(fileList) {
     typing.remove();
   }
   await refreshDocuments();
+}
+
+// Shared by the paperclip picker and drag-and-drop: same auto-naming, and
+// refreshDocuments() adds the new docs to the chat's selection.
+async function uploadFiles(files) {
+  try {
+    await ingestFiles(files);
+  } catch (err) {
+    if (!(err instanceof ApiError && err.status === 401)) {
+      system(`Error: ${err.message}`);
+      showToast(err.message, "error");
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Drag and drop onto the chat
+// ---------------------------------------------------------------------------
+
+// Images are turned into a PDF on the server and read with OCR.
+const IMAGE_EXTS = [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"];
+const UPLOAD_ACCEPT = [".pdf", ...IMAGE_EXTS].join(",");
+
+function isUploadable(file) {
+  const name = (file.name || "").toLowerCase();
+  return name.endsWith(".pdf") || IMAGE_EXTS.some((ext) => name.endsWith(ext));
+}
+
+function draggingFiles(e) {
+  return Array.from(e.dataTransfer?.types || []).includes("Files");
+}
+
+function initChatDrop() {
+  const zone = $("view-rag");
+  if (!zone) return;
+  const overlay = document.createElement("div");
+  overlay.className = "chat-drop-overlay";
+  overlay.setAttribute("aria-hidden", "true");
+  overlay.innerHTML = `
+    <div class="chat-drop-card">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4M7 9l5-5 5 5M5 20h14" /></svg>
+      <strong class="chat-drop-title"></strong>
+      <span class="chat-drop-body"></span>
+    </div>`;
+  zone.appendChild(overlay);
+
+  // dragenter/leave fire for every child; count them so the highlight
+  // doesn't flicker while the pointer moves across the chat.
+  let depth = 0;
+  const show = (on) => {
+    zone.classList.toggle("is-dropping", on);
+    if (on) {
+      overlay.querySelector(".chat-drop-title").textContent = t("chat.dropTitle");
+      overlay.querySelector(".chat-drop-body").textContent = t("chat.dropBody");
+    }
+  };
+
+  zone.addEventListener("dragenter", (e) => {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    depth += 1;
+    show(true);
+  });
+  zone.addEventListener("dragover", (e) => {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  zone.addEventListener("dragleave", (e) => {
+    if (!draggingFiles(e)) return;
+    depth = Math.max(0, depth - 1);
+    if (!depth) show(false);
+  });
+  zone.addEventListener("drop", async (e) => {
+    if (!draggingFiles(e)) return;
+    e.preventDefault();
+    depth = 0;
+    show(false);
+    if (blockIfGuest("Sign in to upload PDFs. You're viewing sample data as a guest.")) return;
+    const all = Array.from(e.dataTransfer.files || []);
+    const files = all.filter(isUploadable);
+    const skipped = all.length - files.length;
+    if (skipped) showToast(t("chat.dropSkipped", { count: skipped }), "error");
+    if (files.length) await uploadFiles(files);
+  });
+
+  // A file dropped just outside the chat would otherwise open in the tab
+  // and replace the app.
+  for (const type of ["dragover", "drop"]) {
+    window.addEventListener(type, (e) => {
+      if (draggingFiles(e) && !zone.contains(e.target)) e.preventDefault();
+    });
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1388,21 +1481,21 @@ export function initUploadRag() {
     fileInput.click();
   });
 
+  fileInput.accept = UPLOAD_ACCEPT;
+  uploadBtn.title = t("chat.attachTitle");
+
   fileInput.addEventListener("change", async () => {
     // The Library's upload button switches to the chat and reuses this input.
     const files = fileInput.files;
     if (!files?.length) return;
     try {
-      await ingestFiles(files);
-    } catch (err) {
-      if (!(err instanceof ApiError && err.status === 401)) {
-        system(`Error: ${err.message}`);
-        showToast(err.message, "error");
-      }
+      await uploadFiles(files);
     } finally {
       fileInput.value = "";
     }
   });
+
+  initChatDrop();
 
   documentsBtn.addEventListener("click", showDocumentsModal);
   $("closeDocumentsBtn").addEventListener("click", hideDocumentsModal);
