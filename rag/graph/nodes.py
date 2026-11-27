@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from rag.doc_routing import route_sources
 from rag.graph.backend import RagBackend
 from rag.graph.state import RagState
 from rag.models import SearchHit
@@ -99,6 +100,23 @@ def _selected_sources(backend: RagBackend, state: RagState) -> list[str]:
     return [source for source in all_sources if source in allowed]
 
 
+def _route(backend: RagBackend, state: RagState, intent: str) -> tuple[list[str], dict[str, object]]:
+    """Documents to search for this question (see rag/doc_routing.py)."""
+
+    all_sources = backend.list_sources(state["in_dir"])
+    aliases_fn = getattr(backend, "source_aliases", None)
+    aliases = aliases_fn(state["in_dir"]) if callable(aliases_fn) else {}
+    routing = route_sources(
+        question=state.get("route_text") or state["question"],
+        all_sources=all_sources,
+        selected=state.get("source_filter"),
+        intent=intent,
+        aliases=aliases,
+        auto=state.get("auto_route", True),
+    )
+    return routing.sources, routing.to_dict()
+
+
 def _retrieve_per_source(
     backend: RagBackend,
     question: str,
@@ -126,7 +144,7 @@ def _retrieve_per_source(
 
 
 def answer_qa(backend: RagBackend, state: RagState) -> RagState:
-    sources = _selected_sources(backend, state)
+    sources, routing = _route(backend, state, "qa")
     if not sources:
         return {
             **state,
@@ -134,6 +152,7 @@ def answer_qa(backend: RagBackend, state: RagState) -> RagState:
             "sources": [],
             "citations": [],
             "confidence": 0.0,
+            "routing": routing,
         }
 
     hits = backend.retrieve(
@@ -153,11 +172,12 @@ def answer_qa(backend: RagBackend, state: RagState) -> RagState:
         "sources": _hits_to_sources(hits),
         "citations": _hits_to_citations(hits),
         "confidence": _compute_confidence(hits),
+        "routing": routing,
     }
 
 
 def answer_summarize(backend: RagBackend, state: RagState) -> RagState:
-    sources = _selected_sources(backend, state)
+    sources, routing = _route(backend, state, "summarize")
     if not sources:
         return {
             **state,
@@ -165,6 +185,7 @@ def answer_summarize(backend: RagBackend, state: RagState) -> RagState:
             "sources": [],
             "citations": [],
             "confidence": 0.0,
+            "routing": routing,
         }
 
     question = state["question"] or "Summarize the uploaded documents."
@@ -186,11 +207,12 @@ def answer_summarize(backend: RagBackend, state: RagState) -> RagState:
         "sources": _hits_to_sources(hits),
         "citations": _hits_to_citations(hits),
         "confidence": _compute_confidence(hits),
+        "routing": routing,
     }
 
 
 def answer_compare(backend: RagBackend, state: RagState) -> RagState:
-    sources = _selected_sources(backend, state)
+    sources, routing = _route(backend, state, "compare")
     if not sources:
         return {
             **state,
@@ -198,6 +220,7 @@ def answer_compare(backend: RagBackend, state: RagState) -> RagState:
             "sources": [],
             "citations": [],
             "confidence": 0.0,
+            "routing": routing,
         }
     if len(sources) < 2:
         return {
@@ -209,6 +232,7 @@ def answer_compare(backend: RagBackend, state: RagState) -> RagState:
             "sources": sources,
             "citations": [],
             "confidence": 0.0,
+            "routing": routing,
         }
 
     question = state["question"] or "Compare the uploaded documents."
@@ -233,4 +257,5 @@ def answer_compare(backend: RagBackend, state: RagState) -> RagState:
         "sources": _hits_to_sources(hits),
         "citations": _hits_to_citations(hits),
         "confidence": _compute_confidence(hits),
+        "routing": routing,
     }

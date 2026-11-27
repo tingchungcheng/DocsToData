@@ -195,6 +195,16 @@ class BaseRagPipeline:
         store = FaissStore.load(in_dir=in_dir or self.default_index_dir, dim=self.vector_dim)
         return store.list_sources()
 
+    def source_aliases(self, in_dir: str | None = None) -> dict[str, str]:
+        """`{source: uploaded file name}` so questions can name a PDF either way."""
+
+        store = FaissStore.load(in_dir=in_dir or self.default_index_dir, dim=self.vector_dim)
+        aliases: dict[str, str] = {}
+        for chunk in store.chunks:
+            if chunk.original_name and chunk.source not in aliases:
+                aliases[chunk.source] = chunk.original_name.rsplit(".", 1)[0]
+        return aliases
+
     def retrieve(
         self,
         question: str,
@@ -310,6 +320,8 @@ class BaseRagPipeline:
         intent: str | None = None,
         source_filter: list[str] | None = None,
         teach: bool = False,
+        route_text: str | None = None,
+        auto_route: bool = True,
     ) -> dict[str, object]:
         """Run LangGraph workflow with intent routing.
 
@@ -337,6 +349,8 @@ class BaseRagPipeline:
                 top_k=top_k,
                 intent=intent,  # type: ignore[arg-type]
                 source_filter=source_filter,
+                route_text=route_text,
+                auto_route=auto_route,
             )
             if self._teach is not None:
                 result["teach"] = self._build_query_trace(

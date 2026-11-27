@@ -13,6 +13,11 @@ class RagState(TypedDict, total=False):
     top_k: int
     intent: Intent | None
     source_filter: list[str] | None
+    # The user's own words, used to pick documents (the question itself may
+    # be a long tool prompt). Falls back to `question`.
+    route_text: str | None
+    auto_route: bool
+    routing: dict[str, object]
     answer: str
     sources: list[str]
     citations: list[dict[str, object]]

@@ -7,7 +7,7 @@ from rank_bm25 import BM25Okapi
 from rag.models import Chunk, SearchHit
 from rag.vector_store import FaissStore
 
-_TOKEN_RE = re.compile(r"[A-Za-z0-9\u4e00-\u9fff]+")
+_TOKEN_RE = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]+")
 
 
 def _tokenize(text: str) -> list[str]:
@@ -19,7 +19,31 @@ def _tokenize(text: str) -> list[str]:
     NLP 套件。
     """
 
-    return _TOKEN_RE.findall(text.lower())
+    tokens: list[str] = []
+    for raw in _TOKEN_RE.findall(text.lower()):
+        if "\u4e00" <= raw[0] <= "\u9fff" and len(raw) > 1:
+            # Chinese is written without spaces, so a whole run would be one
+            # token that never matches a question. Overlapping character
+            # pairs ("報價單" -> "報價", "價單") match the way words would.
+            tokens.extend(raw[i : i + 2] for i in range(len(raw) - 1))
+        else:
+            tokens.append(raw)
+    return tokens
+
+
+def _chunk_terms(chunk: Chunk) -> list[str]:
+    """Words BM25 indexes for one chunk: its text plus its document's names.
+
+    English: Adding the display name (`2025-12-26_Quotation_Bitrise-v1`) and
+    the uploaded file name means a question that names the document ("the
+    Bitrise quotation") scores that document's chunks even when the page
+    text itself never repeats the name.
+    中文: 除了 chunk 內文，也把文件顯示名稱與原始檔名加入 BM25，讓提到文件名稱的
+    問題即使內文沒有該名稱也能命中。
+    """
+
+    names = f"{chunk.source} {chunk.original_name or ''}".replace("_", " ")
+    return _tokenize(chunk.text) + _tokenize(names)
 
 
 def keyword_search(
@@ -46,7 +70,7 @@ def keyword_search(
     if not candidates:
         return []
 
-    corpus_tokens = [_tokenize(chunk.text) for _, chunk in candidates]
+    corpus_tokens = [_chunk_terms(chunk) for _, chunk in candidates]
     bm25 = BM25Okapi(corpus_tokens)
     scores = bm25.get_scores(_tokenize(query))
 

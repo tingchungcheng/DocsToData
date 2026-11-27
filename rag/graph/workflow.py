@@ -46,6 +46,8 @@ def run_rag_graph(
     top_k: int = 5,
     intent: Intent | None = None,
     source_filter: list[str] | None = None,
+    route_text: str | None = None,
+    auto_route: bool = True,
 ) -> dict[str, object]:
     """Run the full LangGraph RAG workflow and return answer metadata."""
 
@@ -59,6 +61,9 @@ def run_rag_graph(
         initial["intent"] = intent
     if source_filter:
         initial["source_filter"] = source_filter
+    if route_text:
+        initial["route_text"] = route_text
+    initial["auto_route"] = auto_route
 
     final = app.invoke(initial)
     return {
@@ -67,4 +72,5 @@ def run_rag_graph(
         "sources": final.get("sources", []),
         "citations": final.get("citations", []),
         "confidence": final.get("confidence", 0.0),
+        "routing": final.get("routing", {}),
     }

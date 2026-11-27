@@ -617,6 +617,8 @@ function renderMessage(msg, { animate = true } = {}) {
       col.appendChild(prose);
     }
 
+    if (msg.used?.docs?.length) col.appendChild(renderUsedDocs(msg));
+
     const actions = document.createElement("div");
     actions.className = "msg-actions";
     actions.appendChild(
@@ -747,16 +749,17 @@ function ensureDocumentsSelected() {
     system(t("chat.noDocs"));
     return false;
   }
-  if (!selectedDocuments().length) {
-    system(t("chat.noneSelected"));
-    return false;
-  }
   return true;
 }
 
-/** Docs a tool should look at: selected docs of the tool's types, else all selected. */
+/**
+ * Docs a tool should look at: selected docs of the tool's types, else all
+ * selected. Nothing selected counts as everything, and the server then picks
+ * the PDFs the question is about (rag/doc_routing.py).
+ */
 function targetDocuments(cmd) {
-  const selected = selectedDocuments();
+  const picked = selectedDocuments();
+  const selected = picked.length ? picked : allDocuments();
   if (!cmd.docTypes.length) return selected;
   const typed = selected.filter((n) => cmd.docTypes.includes(docTypeOf(n)));
   return typed.length ? typed : selected;
@@ -776,7 +779,11 @@ function safeName(s) {
   );
 }
 
-async function runTool(cmd, text, signal) {
+/**
+ * `retry` re-asks an earlier question with documents the user chose
+ * ({ docs, auto: false }) after the answer used the wrong PDF.
+ */
+async function runTool(cmd, text, signal, retry = null) {
   if (cmd.local) {
     if (lastResult) await saveResult(lastResult);
     else system(t("chat.nothingToSave"));
@@ -784,7 +791,7 @@ async function runTool(cmd, text, signal) {
   }
   if (!ensureDocumentsSelected()) return;
 
-  const docs = targetDocuments(cmd);
+  const docs = retry ? retry.docs : targetDocuments(cmd);
   const filterNeeded = docs.length < allDocuments().length;
   const settings = getSettings();
   const question = cmd.build({
@@ -794,8 +801,9 @@ async function runTool(cmd, text, signal) {
     currency: settings.currency,
   });
 
-  const payload = { provider: currentProvider(), question, intent: cmd.intent };
+  const payload = { provider: currentProvider(), question, intent: cmd.intent, route_text: text };
   if (filterNeeded) payload.source_filter = docs;
+  if (retry) payload.auto_route = false;
   if (cmd.id !== "ask") payload.top_k = 8;
   const teach = isTeachOn();
   if (teach) {
@@ -816,18 +824,25 @@ async function runTool(cmd, text, signal) {
   const answer = data.answer || "(no answer)";
   const trace = data.teach || null;
   if (teach) playTeach(trace);
+  // Which PDFs the answer came from, shown under it with a way to correct it.
+  const used = {
+    docs: Array.isArray(data.sources) && data.sources.length ? data.sources : docs,
+    pages: pagesByDocument(data.citations),
+    mode: data.routing?.mode || (filterNeeded ? "selected" : "all"),
+    asked: { command: cmd.id, text },
+  };
 
   if (cmd.id === "extract") {
     const parsed = parseJsonAnswer(answer);
     const said = String(parsed?.document_type || "").toLowerCase();
     const fromModel = said.includes("invoice") ? "invoice" : /purchase|\bpo\b/.test(said) ? "po" : null;
-    const fromFile = docTypeOf(docs[0]);
+    const fromFile = docTypeOf(used.docs[0]);
     const docType = fromModel || (fromFile === "other" || fromFile === "quotation" ? "invoice" : fromFile);
     const result = {
       docType,
-      filename: `${safeName(parsed?.document_number || docs[0])}.json`,
+      filename: `${safeName(parsed?.document_number || used.docs[0])}.json`,
       format: "json",
-      content: parsed ? JSON.stringify({ ...parsed, _sources: docs }, null, 2) : answer,
+      content: parsed ? JSON.stringify({ ...parsed, _sources: used.docs }, null, 2) : answer,
     };
     if (!parsed) result.filename = result.filename.replace(/\.json$/, ".md");
     if (!parsed) result.format = "md";
@@ -836,29 +851,207 @@ async function runTool(cmd, text, signal) {
       role: "bot",
       command: cmd.id,
       text: parsed ? "" : answer,
-      card: { type: "extract", data: parsed, docType, sources: docs },
+      card: { type: "extract", data: parsed, docType, sources: used.docs },
       result,
       teach: trace,
+      used,
     });
     return;
   }
 
   if (cmd.id === "compare" || cmd.id === "summarize") {
-    const docType = cmd.id === "compare" ? "quotation" : docTypeOf(docs[0]);
+    const docType = cmd.id === "compare" ? "quotation" : docTypeOf(used.docs[0]);
     const body = cmd.id === "summarize" ? buildReportText(answer) : answer;
     const result = {
       docType,
       filename: `${cmd.id === "compare" ? "comparison" : "summary"}-${stamp()}.md`,
       format: "md",
-      content: `# ${cmd.id === "compare" ? "Quotation comparison" : "Summary"}\n\nDocuments: ${docs.join(", ")}\n\n${body}\n`,
+      content: `# ${cmd.id === "compare" ? "Quotation comparison" : "Summary"}\n\nDocuments: ${used.docs.join(", ")}\n\n${body}\n`,
     };
     lastResult = result;
-    addMessage({ role: "bot", command: cmd.id, text: answer, result, teach: trace });
+    addMessage({ role: "bot", command: cmd.id, text: answer, result, teach: trace, used });
     if (cmd.id === "summarize") showReport(body);
     return;
   }
 
-  addMessage({ role: "bot", command: cmd.id, text: answer, teach: trace });
+  addMessage({ role: "bot", command: cmd.id, text: answer, teach: trace, used });
+}
+
+function pagesByDocument(citations) {
+  const pages = {};
+  for (const c of citations || []) {
+    if (!c?.document || c.page == null) continue;
+    (pages[c.document] ||= new Set()).add(Number(c.page));
+  }
+  return Object.fromEntries(Object.entries(pages).map(([doc, set]) => [doc, [...set].sort((a, b) => a - b)]));
+}
+
+// ---------------------------------------------------------------------------
+// "Answered from" row: which PDFs an answer used, and a quick way to re-ask
+// with the right one.
+// ---------------------------------------------------------------------------
+
+function renderUsedDocs(msg) {
+  const used = msg.used;
+  const wrap = document.createElement("div");
+  wrap.className = "used-docs";
+
+  const row = document.createElement("div");
+  row.className = "used-docs-row";
+  const label = document.createElement("span");
+  label.className = "used-docs-label";
+  label.textContent = t("chat.usedDocs");
+  row.appendChild(label);
+
+  const known = new Set(allDocuments());
+  for (const name of used.docs.slice(0, 4)) {
+    const chip = document.createElement("span");
+    chip.className = "doc-chip used-doc-chip";
+    chip.title = name;
+    const type = docTypeOf(name);
+    const badge = document.createElement("span");
+    badge.className = `doc-badge doc-badge-${type}`;
+    badge.textContent = t(`doc.${type}`);
+    const nameEl = document.createElement("span");
+    nameEl.className = "doc-chip-name";
+    nameEl.textContent = name;
+    chip.append(badge, nameEl);
+    const pages = used.pages?.[name];
+    if (pages?.length) {
+      const p = document.createElement("span");
+      p.className = "used-doc-pages";
+      p.textContent = t("chat.usedPages", { pages: pages.slice(0, 4).join(", ") + (pages.length > 4 ? "…" : "") });
+      chip.appendChild(p);
+    }
+    if (!known.has(name)) chip.classList.add("is-missing");
+    row.appendChild(chip);
+  }
+  if (used.docs.length > 4) {
+    const more = document.createElement("span");
+    more.className = "doc-chip doc-chip-more";
+    more.textContent = `+${used.docs.length - 4}`;
+    more.title = used.docs.slice(4).join("\n");
+    row.appendChild(more);
+  }
+
+  const why = { name: "chat.pickedByName", type: "chat.pickedByType" }[used.mode];
+  if (why) {
+    const note = document.createElement("span");
+    note.className = "used-docs-why";
+    note.textContent = t(why);
+    row.appendChild(note);
+  }
+
+  const canFix = used.asked && !isGuest();
+  if (canFix) {
+    const fix = document.createElement("button");
+    fix.type = "button";
+    fix.className = "used-docs-fix";
+    fix.textContent = t("chat.wrongDoc");
+    fix.setAttribute("aria-expanded", "false");
+    fix.addEventListener("click", () => {
+      const open = wrap.querySelector(".used-docs-picker");
+      if (open) {
+        open.remove();
+        fix.setAttribute("aria-expanded", "false");
+        return;
+      }
+      wrap.appendChild(renderUsedDocsPicker(msg, () => fix.setAttribute("aria-expanded", "false")));
+      fix.setAttribute("aria-expanded", "true");
+      wrap.querySelector(".used-docs-picker input")?.focus();
+    });
+    row.appendChild(fix);
+  }
+  wrap.appendChild(row);
+  return wrap;
+}
+
+function renderUsedDocsPicker(msg, onClose) {
+  const box = document.createElement("div");
+  box.className = "used-docs-picker";
+
+  const hint = document.createElement("p");
+  hint.className = "used-docs-hint";
+  hint.textContent = t("chat.pickRightDoc");
+
+  const search = document.createElement("input");
+  search.type = "search";
+  search.className = "used-docs-search";
+  search.placeholder = t("docs.search");
+  search.setAttribute("aria-label", t("docs.search"));
+
+  const list = document.createElement("ul");
+  list.className = "used-docs-list";
+
+  const close = () => {
+    box.remove();
+    onClose();
+  };
+  const ask = (docs) => {
+    close();
+    retryWithDocuments(msg, docs);
+  };
+
+  const draw = () => {
+    list.replaceChildren();
+    const q = search.value.trim().toLowerCase();
+    const usedSet = new Set(msg.used.docs);
+    const docs = allDocuments().filter((n) => !q || n.toLowerCase().includes(q));
+    // Documents the answer did not use come first: those are the likely fix.
+    docs.sort((a, b) => Number(usedSet.has(a)) - Number(usedSet.has(b)));
+    for (const name of docs.slice(0, 8)) {
+      const li = document.createElement("li");
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "used-docs-option";
+      btn.title = name;
+      const type = docTypeOf(name);
+      const badge = document.createElement("span");
+      badge.className = `doc-badge doc-badge-${type}`;
+      badge.textContent = t(`doc.${type}`);
+      const nameEl = document.createElement("span");
+      nameEl.className = "doc-chip-name";
+      nameEl.textContent = name;
+      btn.append(badge, nameEl);
+      if (usedSet.has(name)) btn.classList.add("is-used");
+      btn.addEventListener("click", () => ask([name]));
+      li.appendChild(btn);
+      list.appendChild(li);
+    }
+    if (!docs.length) {
+      const li = document.createElement("li");
+      li.className = "documents-empty";
+      li.textContent = t("docs.noMatch");
+      list.appendChild(li);
+    }
+  };
+  search.addEventListener("input", draw);
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") close();
+  });
+  draw();
+
+  const all = document.createElement("button");
+  all.type = "button";
+  all.className = "msg-action";
+  all.textContent = t("chat.searchAllDocs");
+  all.addEventListener("click", () => ask(allDocuments()));
+
+  box.append(hint, search, list, all);
+  return box;
+}
+
+async function retryWithDocuments(msg, docs) {
+  if (busy || !docs.length) return;
+  if (blockIfGuest("Sign in to ask questions. You're viewing sample data as a guest.")) return;
+  const cmd = findCommand(msg.used.asked.command) || findCommand("ask");
+  const text = msg.used.asked.text || "";
+  system(
+    docs.length === allDocuments().length
+      ? t("chat.retryAll")
+      : t("chat.retryWith", { docs: docs.join(", ") }),
+  );
+  await runBusy((signal) => runTool(cmd, text, signal, { docs }));
 }
 
 async function saveResult(result) {
@@ -899,12 +1092,16 @@ async function submit() {
   setActiveCommand(null);
   addMessage({ role: "user", text, command: cmd.id === "ask" ? null : cmd.id });
 
+  await runBusy((signal) => runTool(cmd, text, signal));
+}
+
+async function runBusy(task) {
   busy = true;
   inflight = new AbortController();
   const { signal } = inflight;
   setSendMode(true);
   try {
-    await runTool(cmd, text, signal);
+    await task(signal);
   } catch (err) {
     if (signal.aborted) {
       system(t("chat.stopped"));

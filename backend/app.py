@@ -240,6 +240,11 @@ class QueryRequest(BaseModel):
     intent: Literal["summarize", "qa", "compare"] | None = None
     source_filter: list[str] | None = None
     teach: bool = False
+    # The user's own words, used to pick which PDFs to search when the
+    # question is wrapped in a longer tool prompt (rag/doc_routing.py).
+    route_text: str | None = None
+    # False when the user picked the PDFs by hand after a wrong auto-pick.
+    auto_route: bool = True
 
 
 app = FastAPI(title="DocsToData API", version="0.2.0")
@@ -643,6 +648,8 @@ def query(req: QueryRequest, user: dict[str, Any] = Depends(get_current_user)) -
                 intent=req.intent,
                 source_filter=req.source_filter,
                 teach=req.teach,
+                route_text=req.route_text,
+                auto_route=req.auto_route,
             )
             return {"status": "ok", "provider": "openai", **result}
 
@@ -656,6 +663,8 @@ def query(req: QueryRequest, user: dict[str, Any] = Depends(get_current_user)) -
             intent=req.intent,
             source_filter=req.source_filter,
             teach=req.teach,
+            route_text=req.route_text,
+            auto_route=req.auto_route,
         )
         return {"status": "ok", "provider": "ollama", **result}
     except FileNotFoundError:

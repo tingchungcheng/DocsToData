@@ -122,20 +122,36 @@ class FaissStore:
             raise ValueError(f"query dim {query.shape[1]} does not match index dim {self.dim}")
         query = self._normalize(query)
 
-        fetch_k = min(top_k * 4, self.index.ntotal) if source_filter else top_k
-        scores, ids = self.index.search(query, fetch_k)
+        if source_filter:
+            return self._search_subset(query[0], top_k, source_filter)
 
-        hits: list[SearchHit] = []
-        for score, idx in zip(scores[0], ids[0]):
-            if idx < 0:
-                continue
-            chunk = self.chunks[idx]
-            if source_filter and chunk.source not in source_filter:
-                continue
-            hits.append(SearchHit(chunk=chunk, score=float(score)))
-            if len(hits) >= top_k:
-                break
-        return hits
+        scores, ids = self.index.search(query, min(top_k, self.index.ntotal))
+        return [
+            SearchHit(chunk=self.chunks[idx], score=float(score))
+            for score, idx in zip(scores[0], ids[0])
+            if idx >= 0
+        ]
+
+    def _search_subset(self, query: np.ndarray, top_k: int, source_filter: set[str]) -> list[SearchHit]:
+        """Exact search over only the chunks of the given documents.
+
+        English: Searching the whole index and filtering afterwards can
+        return too few hits (or none) for a small document in a large
+        library, because its chunks never make the global top-N. Scoring
+        just that document's vectors avoids that and is cheap at this size.
+        中文: 先全域搜尋再過濾，小文件的 chunk 可能進不了前 N 名而被漏掉；
+        直接只對指定文件的向量計分可避免這個問題。
+        """
+
+        ids = [i for i, chunk in enumerate(self.chunks) if chunk.source in source_filter]
+        if not ids:
+            return []
+        if self._embeddings is None or len(self._embeddings) != len(self.chunks):
+            self._embeddings = self.index.reconstruct_n(0, self.index.ntotal)
+        vectors = self._normalize(np.asarray(self._embeddings[ids], dtype="float32"))
+        scores = vectors @ query
+        order = np.argsort(-scores)[:top_k]
+        return [SearchHit(chunk=self.chunks[ids[i]], score=float(scores[i])) for i in order]
 
     def save(self, out_dir: str) -> None:
         """Persist FAISS index and metadata files.
