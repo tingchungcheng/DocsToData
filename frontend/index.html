@@ -246,6 +246,10 @@
 
               <div class="library-toolbar">
                 <span class="library-count" id="libraryCount">0 documents</span>
+                <div class="documents-search library-search">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" /></svg>
+                  <input id="librarySearch" type="search" autocomplete="off" data-i18n-placeholder="library.search" placeholder="Search by name or original file name" aria-label="Search by name or original file name" />
+                </div>
                 <button id="libraryUploadBtn" class="btn btn-primary" type="button" data-i18n="library.upload">+ Upload PDFs</button>
               </div>
 
@@ -254,6 +258,13 @@
                 <button id="libraryEmptyUploadBtn" class="btn btn-primary" type="button" data-i18n="library.uploadFirst">Upload your first PDF</button>
               </div>
 
+              <nav id="libraryPager" class="library-pager hidden" aria-label="Library pages">
+                <button id="libraryPrevBtn" class="documents-page-btn" type="button" data-i18n="docs.prev">Previous</button>
+                <div id="libraryPageNums" class="library-page-nums"></div>
+                <button id="libraryNextBtn" class="documents-page-btn" type="button" data-i18n="docs.next">Next</button>
+                <span id="libraryPageInfo" class="library-page-info" aria-live="polite"></span>
+              </nav>
+              <p id="libraryNoMatch" class="library-no-match hidden"></p>
               <div class="card-grid" id="libraryGrid"></div>
             </div>
           </section>

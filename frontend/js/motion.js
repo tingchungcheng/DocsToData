@@ -142,3 +142,128 @@ export function countUp(el, to, format) {
 export function getGsap() {
   return gsap();
 }
+
+// ---------------------------------------------------------------------------
+// Web Animations helpers. These don't need GSAP, so pagination, the Projects
+// card expand and the Library report zoom still animate offline. Each one
+// checks the same switches (Settings toggle, OS reduced motion) and falls
+// back to the final state at once.
+// ---------------------------------------------------------------------------
+
+/** True when animations are allowed (Settings on, no OS reduced-motion request). */
+export function motionAllowed() {
+  return enabled && !reducedQuery.matches && typeof Element.prototype.animate === "function";
+}
+
+function finished(animation) {
+  return animation.finished.catch(() => {});
+}
+
+/**
+ * Page change: the current items slide out away from the direction of travel,
+ * `render()` swaps in the next page, and the new items slide in after them.
+ * `dir` is 1 for next, -1 for previous.
+ */
+export async function pageSwap(container, dir, render) {
+  if (!container || !motionAllowed()) {
+    render();
+    return;
+  }
+  const shift = 18 * (dir || 1);
+  const old = [...container.children];
+  container.style.pointerEvents = "none";
+  await Promise.all(
+    old.map((node) =>
+      finished(
+        node.animate(
+          [
+            { opacity: 1, transform: "none" },
+            { opacity: 0, transform: `translateX(${-shift}px)` },
+          ],
+          { duration: 140, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }
+        )
+      )
+    )
+  );
+  render();
+  container.style.pointerEvents = "";
+  [...container.children].forEach((node, i) => {
+    node.animate(
+      [
+        { opacity: 0, transform: `translateX(${shift}px)` },
+        { opacity: 1, transform: "none" },
+      ],
+      { duration: 280, delay: Math.min(i, 12) * 28, easing: "cubic-bezier(0.22, 1, 0.36, 1)", fill: "backwards" }
+    );
+  });
+}
+
+/** Grow a freshly inserted block from zero height to its natural height. */
+export function expandIn(el) {
+  if (!el || !motionAllowed()) return Promise.resolve();
+  const height = el.scrollHeight;
+  el.style.overflow = "hidden";
+  const anim = el.animate(
+    [
+      { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px" },
+      { height: `${height}px`, opacity: 1 },
+    ],
+    { duration: 300, easing: "cubic-bezier(0.22, 1, 0.36, 1)" }
+  );
+  return finished(anim).then(() => {
+    el.style.overflow = "";
+  });
+}
+
+/** Shrink a block to zero height; resolves when done so the caller can remove it. */
+export function collapseOut(el) {
+  if (!el || !motionAllowed()) return Promise.resolve();
+  el.style.overflow = "hidden";
+  return finished(
+    el.animate(
+      [
+        { height: `${el.offsetHeight}px`, opacity: 1 },
+        { height: "0px", opacity: 0, paddingTop: "0px", paddingBottom: "0px" },
+      ],
+      { duration: 200, easing: "cubic-bezier(0.4, 0, 1, 1)", fill: "forwards" }
+    )
+  );
+}
+
+/**
+ * Zoom `el` out of (or back into, with `reverse`) the rectangle `from`, such as
+ * the Library card that was clicked. `backdrop` fades in or out alongside.
+ */
+export function zoomFromRect(el, from, { backdrop = null, reverse = false } = {}) {
+  if (!el || !motionAllowed()) return Promise.resolve();
+  const to = el.getBoundingClientRect();
+  const anims = [];
+  if (from && to.width && to.height) {
+    const dx = from.left - to.left;
+    const dy = from.top - to.top;
+    const sx = from.width / to.width;
+    const sy = from.height / to.height;
+    const frames = [
+      { transformOrigin: "top left", transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`, opacity: 0.35, borderRadius: "28px" },
+      { transformOrigin: "top left", transform: "none", opacity: 1 },
+    ];
+    anims.push(
+      el.animate(reverse ? frames.reverse() : frames, {
+        duration: reverse ? 260 : 420,
+        easing: reverse ? "cubic-bezier(0.4, 0, 0.6, 1)" : "cubic-bezier(0.22, 1, 0.36, 1)",
+        fill: reverse ? "forwards" : "none",
+      })
+    );
+  } else {
+    const frames = [
+      { opacity: 0, transform: "scale(0.94)" },
+      { opacity: 1, transform: "none" },
+    ];
+    anims.push(el.animate(reverse ? frames.reverse() : frames, { duration: 220, easing: "ease-out", fill: reverse ? "forwards" : "none" }));
+  }
+  if (backdrop) {
+    const fade = [{ opacity: 0 }, { opacity: 1 }];
+    anims.push(backdrop.animate(reverse ? fade.reverse() : fade, { duration: reverse ? 260 : 320, easing: "ease-out", fill: reverse ? "forwards" : "none" }));
+  }
+  return Promise.all(anims.map(finished));
+}

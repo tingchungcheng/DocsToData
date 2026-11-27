@@ -20,7 +20,7 @@ import { api } from "./api.js";
 import { PROJECT_STAGES, parseDocName } from "./commands.js";
 import { getGuestData, isGuest } from "./guest.js";
 import { t } from "./i18n.js";
-import { staggerIn } from "./motion.js";
+import { collapseOut, expandIn, staggerIn } from "./motion.js";
 import { currentProvider, onProviderChange } from "./state.js";
 import { showToast } from "./toast.js";
 
@@ -34,6 +34,9 @@ let state = load();
 let documents = [];
 let loaded = false;
 let openCardId = null;
+// The card opened by the last click, so render() can animate its body in.
+let justOpenedId = null;
+let toggling = false;
 let dragId = null;
 let askAboutDocs = null;
 
@@ -232,13 +235,18 @@ function renderCard(card) {
     }
     toggle.appendChild(dots);
   }
-  toggle.addEventListener("click", () => {
-    openCardId = open ? null : card.id;
-    render();
-  });
+  toggle.addEventListener("click", () => toggleCard(card.id, open));
   node.appendChild(toggle);
 
-  if (open) node.appendChild(renderCardBody(card, docs));
+  if (open) {
+    const body = renderCardBody(card, docs);
+    node.appendChild(body);
+    if (justOpenedId === card.id) {
+      justOpenedId = null;
+      // Wait for the card to be in the DOM so the body has a height to grow to.
+      requestAnimationFrame(() => expandIn(body));
+    }
+  }
 
   node.addEventListener("dragstart", (e) => {
     dragId = card.id;
@@ -252,6 +260,21 @@ function renderCard(card) {
     for (const zone of boardEl.querySelectorAll(".is-over")) zone.classList.remove("is-over");
   });
   return node;
+}
+
+/** Open or close a card, animating the body; only one card is open at a time. */
+async function toggleCard(id, isOpen) {
+  if (toggling) return;
+  toggling = true;
+  try {
+    const openBody = openCardId && boardEl.querySelector(`.board-card[data-id="${CSS.escape(openCardId)}"] .board-card-body`);
+    if (openBody) await collapseOut(openBody);
+    openCardId = isOpen ? null : id;
+    justOpenedId = openCardId;
+    render();
+  } finally {
+    toggling = false;
+  }
 }
 
 function renderCardBody(card, docs) {

@@ -27,7 +27,7 @@ from backend.auth import (
     sign_up,
 )
 from backend.runtime_paths import app_data_dir, is_lambda
-from backend import naming, workspace
+from backend import doc_report, naming, workspace
 from rag.pdf_parser import extract_pdf_pages
 from rag.evaluation import compute_retrieval_metrics, judge_generation
 from rag.pipeline import RagPipeline
@@ -542,6 +542,30 @@ def list_document_details(
     ]
 
     return {"status": "ok", "provider": provider, "documents": documents, "count": len(documents)}
+
+
+@app.get("/documents/report")
+def document_report(
+    source: str, provider: str = "openai", user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, object]:
+    """Fixed-shape report for one document (summary + key fields), for the Library modal."""
+
+    if provider not in {"openai", "ollama"}:
+        raise HTTPException(status_code=400, detail="provider must be openai or ollama")
+    _require_ollama(provider)
+
+    index_dir = _resolve_data_dir("data/index" if provider == "openai" else "data/index_local")
+    _ensure_index_from_gcs(index_dir=index_dir, provider=provider)
+    dim = 1536 if provider == "openai" else int(os.getenv("OLLAMA_VECTOR_DIM", "768"))
+    try:
+        store = FaissStore.load(in_dir=index_dir, dim=dim)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail="No index found for this provider") from None
+
+    chunks = [chunk for chunk in store.chunks if chunk.source == source]
+    if not chunks:
+        raise HTTPException(status_code=404, detail=f"document not found: {source}")
+    return {"status": "ok", "provider": provider, "report": doc_report.build_report(source, chunks)}
 
 
 @app.delete("/documents/{provider}/{source}")

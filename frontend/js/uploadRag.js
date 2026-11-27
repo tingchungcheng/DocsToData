@@ -23,7 +23,7 @@ import { getLanguage, t } from "./i18n.js";
 import { renderMarkdown } from "./markdown.js";
 import { goToView } from "./nav.js";
 import { upsertProjectFromPlan } from "./projects.js";
-import { countUp, heroIn, messageIn, popIn, staggerIn } from "./motion.js";
+import { countUp, heroIn, messageIn, pageSwap, popIn, staggerIn } from "./motion.js";
 import {
   appendMessage,
   createSession,
@@ -1524,11 +1524,11 @@ export function initUploadRag() {
   });
   documentsPrevBtn.addEventListener("click", () => {
     docsPage -= 1;
-    renderDocumentsList();
+    pageSwap(documentsList, -1, renderDocumentsList);
   });
   documentsNextBtn.addEventListener("click", () => {
     docsPage += 1;
-    renderDocumentsList();
+    pageSwap(documentsList, 1, renderDocumentsList);
   });
   documentsOverlay.addEventListener("click", (e) => {
     if (e.target === documentsOverlay) hideDocumentsModal();
