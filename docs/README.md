@@ -1,6 +1,6 @@
 # DocsToData
 
-DocsToData lets you chat with your PDFs (quotations, purchase orders, invoices) and save the answers as files on your own computer. It runs on your machine with local Ollama models by default. OpenAI is optional.
+DocsToData lets you chat with your PDFs (quotations, purchase orders, invoices, project requests) and keep the answers, projects, and tasks as files on your own computer. It runs on your machine with local Ollama models by default. OpenAI is optional and still uses those same folders.
 
 ## Quick start
 
@@ -41,16 +41,31 @@ Type `#` in the chat to pick a tool. With no tool picked, a signed-in message is
 - `#task`: check or edit tasks, or answer from the filtered PDFs. The model chooses.
 - `#clear`: clear this chat. The selected PDFs stay.
 
-Results are saved under `DOCS_WORKSPACE_DIR` (default `data/workspace`), in one folder per document type, e.g. `Invoices/2026-11/INV-20931.json`. You can rename these folders in Settings. Chats are kept in your browser and shown in History.
+Signed-in projects, tasks, and reports stay in `data/` on this computer:
 
-The top bar has four sections:
+```
+data/
+  projects/<project id>/project.json
+  projects/<project id>/tasks/<task id>.json
+  projects/<project id>/reports/
+  tasks/<task id>.json          # a task with no project
+  workspace/                    # a saved result when no project is open
+```
 
-- **Upload & RAG**: the chat. `+` uploads PDFs, Enter asks a question, Summarize builds a report. The provider menu (top right) switches between `ollama` and `openai` for the whole app.
-- **Evaluation Dashboard**: save test questions, run them, mark each answer pass or fail, and see the pass rate and speed. Saved in `data/eval_cases.json` and `data/eval_history.json`.
-- **Document Library**: see the indexed PDFs with page and chunk counts, and delete one from the index.
-- **Account**: sign in and out. Login is off until Cognito is set up (see [Sign-in](#sign-in-aws-cognito-optional)).
+A report saved while that project's PDFs are selected goes in its `reports/` folder. Anything else goes under `DOCS_WORKSPACE_DIR` (default `data/workspace`), in one folder per document type, e.g. `Invoices/2026-11/INV-20931.json`. You can rename those type folders in Settings. Ticket numbers live in `data/tasks/_seq` and are not reused. An older `data/tasks.db` is copied into these folders once and left in place. Chats stay in your browser and show up in History.
 
-**Guest preview:** on the Account screen, **Continue as guest** fills every screen with sample data from `frontend/data/guest-data.json`. Guest mode never calls the backend, so uploading, asking, running evaluations and saving are turned off. Refreshing the page ends guest mode.
+In Settings, under Local folders, **On this computer** is the storage in use. **Cloud storage** is shown and stays off. Switching the model to OpenAI does not move these files.
+
+The sidebar has:
+
+- **Chat**: `+` uploads PDFs, Enter asks a question, `#` picks a tool. The model menu at the bottom switches between `ollama` and `openai` for the whole app.
+- **History**: chats kept in this browser.
+- **Library**: indexed PDFs with page and chunk counts, and a way to delete one from the index.
+- **Projects / Tasks**: a project moves from request to sign-off. Tasks sit on a board beside it, with a ticket and a project. Details are in [Chat tools](task-chat.md).
+- **Evaluation**: save test questions, run them, mark each answer pass or fail, and see the pass rate and speed. Saved in `data/eval_cases.json` and `data/eval_history.json`.
+- **Settings**: profile, language, currency, local folders, appearance, and sign-in. Login is off until Cognito is set up (see [Sign-in](#sign-in-aws-cognito-optional)).
+
+**Guest preview:** on Settings, **Continue as guest** fills every screen with sample data from `frontend/data/guest-data.json`. Guest mode never calls the backend, so uploading, asking, running evaluations and saving are turned off. Guest tasks last until refresh. Guest projects stay in this browser. Refreshing the page ends guest mode.
 
 ## Settings (`.env`)
 
@@ -68,7 +83,7 @@ All settings live in `.env`. `.env.example` lists them all with comments. The ma
 | `DISABLE_OLLAMA` | `false` | `true` = OpenAI only (used on Cloud Run). |
 | `OCR_ENABLED` | `true` | Read scanned or image-only PDF pages with Tesseract. If Tesseract is missing, those pages are skipped and a warning is logged. |
 | `OCR_LANGUAGE` | `eng` | OCR languages, joined with `+`, e.g. `eng+chi_tra`. Extra languages on macOS: `brew install tesseract-lang`. |
-| `DOCS_WORKSPACE_DIR` | `data/workspace` | Where saved results go. Any folder works, e.g. `~/Documents/DocsToData`. |
+| `DOCS_WORKSPACE_DIR` | `data/workspace` | Saved results when no project is open. Any folder works, e.g. `~/Documents/DocsToData`. Project reports stay under `data/projects`. |
 | `CORS_ALLOW_ORIGINS` | `*` | Allowed origins. `*` is fine locally. |
 | `GCS_BUCKET` / `GCS_PREFIX` | empty / `go-invoice` | Optional Google Cloud Storage backup (see [Cloud Run](#google-cloud-run)). |
 | `COGNITO_*` | empty | Optional sign-in (see [Sign-in](#sign-in-aws-cognito-optional)). |
@@ -201,7 +216,7 @@ sam deploy --parameter-overrides OpenAiApiKey=sk-... BudgetAlertEmail=you@exampl
 ├── rag_local/          Ollama pipeline (local)
 ├── rag_aws/            Bedrock pipeline (AWS)
 ├── frontend/           Web UI, plain JavaScript, no build step
-├── data/               Your uploads, indexes and saved results (not in git)
+├── data/               Uploads, indexes, projects, tasks, and saved results (not in git)
 ├── docs/               README, changelog, architecture notes
 ├── Dockerfile          Image for Cloud Run and local Docker
 ├── Dockerfile.lambda   Image for AWS Lambda
@@ -214,8 +229,11 @@ sam deploy --parameter-overrides OpenAiApiKey=sk-... BudgetAlertEmail=you@exampl
 ```
 
 **backend/**
-- `app.py`: all routes (chat, Document Library, Evaluation, sign-in).
+- `app.py`: all routes (chat, Library, Projects, Tasks, Evaluation, sign-in).
 - `auth.py`: Cognito login and token checks. Open when Cognito isn't set up.
+- `projects_store.py`: one folder per project card, plus that project's reports.
+- `tasks_store.py`: one JSON file per task, under its project or in `data/tasks`.
+- `workspace.py`: saved results that are not tied to a project.
 - `eval_store.py`: saves evaluations as JSON files (`EVAL_STORE_BACKEND=json`, default) or in DynamoDB on Lambda (`EVAL_STORE_BACKEND=dynamodb`).
 - `lambda_handler.py`: Lambda entry point.
 - `runtime_paths.py`: picks writable folders (local disk, or `/tmp` on Lambda).
@@ -230,5 +248,5 @@ sam deploy --parameter-overrides OpenAiApiKey=sk-... BudgetAlertEmail=you@exampl
 
 **frontend/**
 - `index.html`, `styles.css`: the page and its sections.
-- `js/`: one file per part, e.g. `main.js` (start-up), `api.js` (calls and token refresh), `auth.js` and `authView.js` (sign-in), `guest.js` (guest preview), `uploadRag.js`, `library.js`, `evaluation.js`.
+- `js/`: one file per part, e.g. `main.js` (start-up), `api.js` (calls and token refresh), `auth.js` and `authView.js` (sign-in), `guest.js` (guest preview), `uploadRag.js` (chat), `commands.js` (`#` tools), `projects.js`, `tasks.js`, `library.js`, `evaluation.js`, `settings.js`.
 - `assets/`: logo and provider icons. `data/guest-data.json`: guest preview sample data.
