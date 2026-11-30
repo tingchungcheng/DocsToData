@@ -77,6 +77,15 @@ class FaissStore:
                 sources.append(chunk.source)
         return sources
 
+    def file_hashes(self) -> dict[str, str]:
+        """Return `{file_hash: source}` for documents whose upload hash is known."""
+
+        hashes: dict[str, str] = {}
+        for chunk in self.chunks:
+            if chunk.file_hash and chunk.file_hash not in hashes:
+                hashes[chunk.file_hash] = chunk.source
+        return hashes
+
     def remove_source(self, source: str) -> int:
         """Remove all chunks (and vectors) for one document source.
 

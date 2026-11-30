@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from pathlib import Path
-import shutil
 import uuid
 from datetime import date
 
@@ -546,9 +546,16 @@ def list_document_details(
 
 @app.get("/documents/report")
 def document_report(
-    source: str, provider: str = "openai", user: dict[str, Any] = Depends(get_current_user)
+    source: str,
+    provider: str = "openai",
+    refresh: bool = False,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, object]:
-    """Fixed-shape report for one document (summary + key fields), for the Library modal."""
+    """Fixed-shape report for one document (summary + key fields), for the Library modal.
+
+    The model writes it once per document and it is cached next to the index
+    (backend/doc_report.py); `refresh=true` makes it again.
+    """
 
     if provider not in {"openai", "ollama"}:
         raise HTTPException(status_code=400, detail="provider must be openai or ollama")
@@ -565,7 +572,11 @@ def document_report(
     chunks = [chunk for chunk in store.chunks if chunk.source == source]
     if not chunks:
         raise HTTPException(status_code=404, detail=f"document not found: {source}")
-    return {"status": "ok", "provider": provider, "report": doc_report.build_report(source, chunks)}
+    def make_gateway():
+        return (RagPipeline() if provider == "openai" else LocalRagPipeline()).gateway
+
+    report = doc_report.cached_report(index_dir, source, chunks, make_gateway, refresh=refresh)
+    return {"status": "ok", "provider": provider, "report": report}
 
 
 @app.delete("/documents/{provider}/{source}")
@@ -719,6 +730,40 @@ def _image_to_pdf(data: bytes, suffix: str, dest: Path) -> None:
     dest.write_bytes(pdf_bytes)
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _known_file_hashes(index_dir: str, dim: int) -> dict[str, str]:
+    """`{sha256 of uploaded file: source}` for the docs already in an index.
+
+    Docs indexed before hashes were recorded get one now, from their stored
+    copy in data/uploads, so they are recognised as duplicates too.
+    """
+
+    try:
+        store = FaissStore.load(in_dir=index_dir, dim=dim)
+    except FileNotFoundError:
+        return {}
+
+    hashed = {chunk.source for chunk in store.chunks if chunk.file_hash}
+    backfill: dict[str, str] = {}
+    for source in store.list_sources():
+        stored = UPLOAD_DIR / f"{source}.pdf"
+        if source not in hashed and stored.is_file():
+            backfill[source] = _sha256_file(stored)
+    if backfill:
+        for chunk in store.chunks:
+            if chunk.source in backfill and not chunk.file_hash:
+                chunk.file_hash = backfill[chunk.source]
+        store.save(out_dir=index_dir)
+    return store.file_hashes()
+
+
 @app.post("/ingest-upload")
 def ingest_upload(
     provider: str = Form("ollama"),
@@ -753,11 +798,13 @@ def ingest_upload(
     pipeline = RagPipeline() if provider == "openai" else LocalRagPipeline()
 
     ingested: list[dict[str, object]] = []
+    duplicates: list[dict[str, object]] = []
     saved_paths: list[str] = []
     try:
         existing = set(pipeline.list_sources(in_dir=index_dir))
     except FileNotFoundError:
         existing = set()
+    known_hashes = _known_file_hashes(index_dir, pipeline.vector_dim)
 
     try:
         for file in files:
@@ -769,14 +816,23 @@ def ingest_upload(
             if suffix != ".pdf" and suffix not in IMAGE_UPLOAD_EXTS:
                 raise HTTPException(status_code=400, detail=f"only PDF or image files are supported: {safe_name}")
 
+            data = file.file.read()
+            file_hash = hashlib.sha256(data).hexdigest()
+            # The exact same file is already indexed: point at it instead of
+            # storing and indexing a second -vN copy.
+            if file_hash in known_hashes:
+                duplicates.append(
+                    {"original_name": safe_name, "source": known_hashes[file_hash], "file_hash": file_hash}
+                )
+                continue
+
             incoming = UPLOAD_DIR / f".incoming-{uuid.uuid4().hex}.pdf"
             if suffix == ".pdf":
-                with incoming.open("wb") as out:
-                    shutil.copyfileobj(file.file, out)
+                incoming.write_bytes(data)
             else:
                 # A photo or screenshot becomes an image-only PDF, which the
                 # parser then reads with OCR like any scanned page.
-                _image_to_pdf(file.file.read(), suffix, incoming)
+                _image_to_pdf(data, suffix, incoming)
 
             doc_type = naming.guess_type_from_name(safe_name)
             if auto_rename:
@@ -804,9 +860,11 @@ def ingest_upload(
                 chunk_overlap=chunk_overlap,
                 teach=teach,
                 original_name=safe_name,
+                file_hash=file_hash,
             )
             stats["doc_type"] = doc_type
             ingested.append(stats)
+            known_hashes[file_hash] = str(stats["source"])
 
         _sync_index_to_gcs(index_dir=index_dir, provider=provider)
         return {
@@ -814,7 +872,8 @@ def ingest_upload(
             "provider": provider,
             "saved_paths": saved_paths,
             "ingest": ingested,
-            "total_documents": ingested[-1].get("total_documents", len(ingested)) if ingested else 0,
+            "duplicates": duplicates,
+            "total_documents": ingested[-1].get("total_documents", len(ingested)) if ingested else len(existing),
         }
     except HTTPException:
         raise

@@ -1187,6 +1187,7 @@ async function ingestFiles(fileList) {
   system(t("chat.uploading", { count: files.length }));
   if (teach) beginTeach("ingest");
   const typing = addTyping();
+  let reselect = [];
   try {
     const token = getAccessToken();
     const res = await fetch(`${API_BASE_URL}/ingest-upload`, {
@@ -1215,9 +1216,23 @@ async function ingestFiles(fileList) {
         teach: item.teach || null,
       });
     }
+    const duplicates = Array.isArray(json.duplicates) ? json.duplicates : [];
+    for (const dup of duplicates) {
+      addMessage({
+        role: "system",
+        text: t("chat.duplicateMsg", { original: dup.original_name, source: dup.source }),
+      });
+      showToast(t("chat.duplicate", { source: dup.source }), "info");
+    }
     saveDocTypes();
-    if (teach) playTeach(ingested[0]?.teach);
-    showToast(`Indexed ${files.length} file(s)`, "success");
+    if (ingested.length) {
+      if (teach) playTeach(ingested[0]?.teach);
+      showToast(`Indexed ${ingested.length} file(s)`, "success");
+    } else if (teach) {
+      failTeach(t("chat.duplicate", { source: duplicates[0]?.source || "" }));
+    }
+    // An exact re-upload isn't indexed again; select the copy already there.
+    reselect = duplicates.map((dup) => dup.source);
   } catch (err) {
     if (teach) failTeach(err.message);
     throw err;
@@ -1225,6 +1240,13 @@ async function ingestFiles(fileList) {
     typing.remove();
   }
   await refreshDocuments();
+  if (reselect.length) {
+    const sel = selectedSet();
+    for (const name of reselect) sel.add(name);
+    updateDocumentsBtnLabel();
+    renderDocumentsList();
+    renderContextRow();
+  }
 }
 
 // Shared by the paperclip picker and drag-and-drop: same auto-naming, and

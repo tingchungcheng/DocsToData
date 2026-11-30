@@ -29,6 +29,9 @@ class Chunk:
     parent_text: str | None = None
     # File name as uploaded, before the auto-rename in backend/naming.py.
     original_name: str | None = None
+    # SHA-256 of the uploaded file's bytes, so an identical re-upload is
+    # recognised and skipped instead of indexed again as a new -vN copy.
+    file_hash: str | None = None
 
 
 @dataclass

@@ -2518,29 +2518,55 @@ select {
 }
 
 .metric-tooltip {
+  /* Fixed tokens instead of --color-primary-darker, which flips to a pale
+     mint in dark mode and made the white text unreadable. */
+  --tooltip-bg: #0d3a2d;
+  --tooltip-fg: #ffffff;
+  --tooltip-fg-muted: rgba(255, 255, 255, 0.88);
+  --tooltip-border: transparent;
   position: fixed;
   z-index: 60;
   max-width: 320px;
   padding: 12px 14px;
-  background: var(--color-primary-darker, #113f36);
-  color: #fff;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-fg);
+  border: 1px solid var(--tooltip-border);
   border-radius: var(--radius-sm);
   box-shadow: 0 8px 24px rgba(17, 63, 54, 0.28);
   pointer-events: none;
   animation: fade-in var(--duration-fast) var(--ease-standard);
 }
 
+:root[data-theme="dark"] .metric-tooltip {
+  --tooltip-bg: #26302b;
+  --tooltip-fg: #f2f5f1;
+  --tooltip-fg-muted: #c9d1cb;
+  --tooltip-border: #3c4540;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .metric-tooltip {
+    --tooltip-bg: #26302b;
+    --tooltip-fg: #f2f5f1;
+    --tooltip-fg-muted: #c9d1cb;
+    --tooltip-border: #3c4540;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  }
+}
+
 .metric-tooltip-title {
   font-weight: 700;
   font-size: 13px;
   margin: 0 0 6px;
+  color: var(--tooltip-fg);
 }
 
 .metric-tooltip-body {
   font-size: 12px;
   line-height: 1.5;
   margin: 0;
-  color: rgba(255, 255, 255, 0.9);
+  color: var(--tooltip-fg-muted);
 }
 
 .eval-score-grid .metric-retrieval {
@@ -4948,6 +4974,31 @@ body.doc-report-open {
   font-size: 15px;
   line-height: 1.65;
   max-width: 64ch;
+}
+
+.doc-report-by {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: -8px 0 18px;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.doc-report-regen {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.doc-report-regen:hover,
+.doc-report-regen:focus-visible {
+  text-decoration: underline;
 }
 
 .doc-report-note {

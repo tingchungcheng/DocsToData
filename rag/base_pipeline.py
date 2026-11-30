@@ -74,6 +74,7 @@ class BaseRagPipeline:
         chunking_strategy: ChunkingStrategy | None = None,
         teach: bool = False,
         original_name: str | None = None,
+        file_hash: str | None = None,
     ) -> dict[str, object]:
         """End-to-end ingestion: parse -> chunk -> embed -> append to index.
 
@@ -130,6 +131,7 @@ class BaseRagPipeline:
         )
         for chunk in chunks:
             chunk.original_name = original_name or Path(pdf_path).name
+            chunk.file_hash = file_hash
         if trace:
             trace.add(
                 "chunk",

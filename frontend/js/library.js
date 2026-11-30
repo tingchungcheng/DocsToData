@@ -289,11 +289,11 @@ function renderHeader(modal, doc, report) {
   header.append(top, title, meta);
 }
 
-function renderBody(body, doc, report, state) {
+function renderBody(body, doc, report, state, onRegenerate = null) {
   body.replaceChildren();
   if (state === "loading") {
     body.append(
-      section("docReport.summary", skeletonLines(["96%", "88%", "62%"])),
+      section("docReport.summary", skeletonLines(["96%", "88%", "62%"]), el("p", "doc-report-by", t("docReport.loading"))),
       section("docReport.keyFields", skeletonLines(["70%", "54%", "64%"]))
     );
     body.setAttribute("aria-busy", "true");
@@ -306,7 +306,29 @@ function renderBody(body, doc, report, state) {
   if (state === "guest") summary = el("p", "doc-report-note", t("docReport.guest"));
   else if (state === "error") summary = el("p", "doc-report-note", t("docReport.failed"));
   else summary = el("p", "doc-report-summary", report.summary);
-  body.appendChild(section("docReport.summary", summary));
+  const summarySection = section("docReport.summary", summary);
+  if (state === "ready") {
+    // Who wrote the summary, and a way to make it again.
+    const by = el("div", "doc-report-by");
+    const byModel = report.generated_by && report.generated_by !== "rules";
+    by.appendChild(
+      el(
+        "span",
+        "",
+        byModel
+          ? t("docReport.byModel", { model: report.generated_by, date: formatDate(report.generated_at) })
+          : t("docReport.byRules")
+      )
+    );
+    if (onRegenerate) {
+      const again = el("button", "doc-report-regen", t("docReport.regenerate"));
+      again.type = "button";
+      again.addEventListener("click", onRegenerate);
+      by.appendChild(again);
+    }
+    summarySection.appendChild(by);
+  }
+  body.appendChild(summarySection);
 
   // 2. Key fields, always in the same groups and order
   if (state === "ready") {
@@ -383,14 +405,20 @@ async function openReport(doc, card) {
   closeBtn.focus({ preventScroll: true });
   zoomFromRect(modal, card.getBoundingClientRect(), { backdrop: overlay });
 
-  if (isGuest()) return;
+  if (!isGuest()) loadReport(doc, modal, body, false);
+}
+
+/** Fetch the report: cached on the server after the first time, `refresh` makes it again. */
+async function loadReport(doc, modal, body, refresh) {
+  renderBody(body, doc, null, "loading");
   try {
     const data = await api.get(
-      `/documents/report?provider=${encodeURIComponent(currentProvider())}&source=${encodeURIComponent(doc.source)}`
+      `/documents/report?provider=${encodeURIComponent(currentProvider())}&source=${encodeURIComponent(doc.source)}` +
+        (refresh ? "&refresh=true" : "")
     );
     if (reportOpen?.modal !== modal) return;
     renderHeader(modal, doc, data.report);
-    renderBody(body, doc, data.report, "ready");
+    renderBody(body, doc, data.report, "ready", () => loadReport(doc, modal, body, true));
   } catch (err) {
     if (reportOpen?.modal !== modal) return;
     renderBody(body, doc, null, "error");

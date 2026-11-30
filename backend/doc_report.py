@@ -20,8 +20,14 @@ gives the same report for the same document every time.
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import re
+import threading
 from collections import Counter
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Iterable
 
 from backend import naming
@@ -313,3 +319,181 @@ def build_report(source: str, chunks: list[Any]) -> dict[str, object]:
         "summary": " ".join(summary),
         "fields": fields,
     }
+
+
+# ---------------------------------------------------------------------------
+# LLM summary + key fields, cached per document
+# ---------------------------------------------------------------------------
+#
+# English: The rules above give a fast, offline baseline. When a model is
+# available, it writes the summary and fills the same fixed fields; any field
+# it leaves empty falls back to the rule-based value, so the report keeps the
+# same shape either way. The result is cached in `<index dir>/reports.json`
+# under a signature of the document's content (not its name), so it is made
+# once per document, survives a rename, and is rebuilt only on request.
+# 中文: 有模型可用時，由 LLM 撰寫摘要並填入同一組固定欄位，缺少的欄位以規則擷取的
+# 結果補上。結果以文件內容的雜湊值快取在索引資料夾的 reports.json，每份文件只產生
+# 一次，改名後仍沿用，只有使用者要求時才重新產生。
+
+
+CACHE_FILE = "reports.json"
+CACHE_VERSION = 1
+_MAX_LLM_CHARS = 9000
+_cache_lock = threading.Lock()
+
+_FIELD_HINTS = {
+    "project": "project or product name",
+    "client": "the client / customer / company the document is for",
+    "prepared_by": "person and company that prepared or issued it",
+    "requested_by": "person who requested it",
+    "sponsor": "project sponsor",
+    "attention": "attention / contact person at the client",
+    "budget": "budget, with currency",
+    "subtotal": "subtotal before tax, with currency",
+    "tax": "tax amount with its rate, e.g. 'SST 8%: MYR 9,600.00'",
+    "total": "grand total or contract value, with currency",
+    "reference": "document / quotation / invoice / PO number",
+    "valid_until": "validity or expiry date (YYYY-MM-DD)",
+    "go_live": "go-live date (YYYY-MM-DD)",
+    "target": "due date or deadline (YYYY-MM-DD)",
+    "priority": "priority (Low / Medium / High)",
+}
+
+_SYSTEM = (
+    "You read business documents (quotations, purchase orders, invoices, project requests, "
+    "design and test reviews, sign-offs) and report on them for a busy reader. "
+    "Reply with one JSON object and nothing else."
+)
+
+
+def signature(chunks: list[Any]) -> str:
+    """Content fingerprint of a document, independent of its display name."""
+
+    digest = hashlib.sha256()
+    for chunk in sorted(chunks, key=lambda c: (int(c.page or 0), c.chunk_id)):
+        part = getattr(chunk, "file_hash", None) or getattr(chunk, "content_hash", None) or chunk.text
+        digest.update(str(part).encode("utf-8", "ignore"))
+        digest.update(b"\0")
+    return digest.hexdigest()[:32]
+
+
+def _prompt(text: str, doc_type: str) -> str:
+    keys = "\n".join(f'  "{k}": {hint}' for k, hint in _FIELD_HINTS.items())
+    return (
+        f"Document type (detected): {_TYPE_PHRASE.get(doc_type, 'Document')}\n\n"
+        "Return JSON with exactly these keys:\n"
+        '"summary": 2 or 3 plain sentences (max 70 words, no markdown, no bullet points) saying what '
+        "this document is, who it is between, the main figure or decision, and any key date.\n"
+        '"fields": an object with these keys, each a short string copied from the document '
+        "(keep currency and units), or null when the document does not state it:\n"
+        f"{keys}\n\n"
+        "Never guess a value that is not in the document.\n\n"
+        f"Document text:\n\"\"\"\n{text[:_MAX_LLM_CHARS]}\n\"\"\""
+    )
+
+
+def _parse_json(raw: str) -> dict[str, Any] | None:
+    # Reasoning models (e.g. qwen3) may think out loud before answering.
+    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S).strip()
+    raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw)
+    start, end = raw.find("{"), raw.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        data = json.loads(raw[start : end + 1])
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _clean_value(value: Any) -> str:
+    if value is None or isinstance(value, (dict, list)):
+        return ""
+    value = re.sub(r"\s+", " ", str(value)).strip()
+    if value.lower() in {"", "null", "none", "n/a", "na", "not stated", "unknown", "-"}:
+        return ""
+    return _shorten(value)
+
+
+def merge_llm(base: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
+    """The base report with the model's summary and fields laid over it."""
+
+    summary = data.get("summary")
+    summary = re.sub(r"\s+", " ", summary).strip() if isinstance(summary, str) else ""
+    llm_fields = data.get("fields") if isinstance(data.get("fields"), dict) else {}
+    rule_fields = {f["key"]: f for f in base["fields"]}
+
+    fields = []
+    for key, display, group, _pattern, _digit in _FIELDS:
+        value = _clean_value(llm_fields.get(key))
+        if value:
+            label = rule_fields[key]["label"] if key == "tax" and key in rule_fields else display
+            fields.append({"key": key, "label": label, "group": group, "value": value})
+        elif key in rule_fields:
+            fields.append(rule_fields[key])
+
+    return {**base, "summary": summary or base["summary"], "fields": fields}
+
+
+def _load_cache(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict) or data.get("version") != CACHE_VERSION:
+        return {}
+    return data.get("reports", {}) if isinstance(data.get("reports"), dict) else {}
+
+
+def _save_cache(path: Path, reports: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps({"version": CACHE_VERSION, "reports": reports}, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def cached_report(
+    index_dir: str | Path,
+    source: str,
+    chunks: list[Any],
+    make_gateway: Any,
+    *,
+    refresh: bool = False,
+) -> dict[str, Any]:
+    """The cached report for this document, made (LLM first, rules as fallback) on a miss.
+
+    `make_gateway()` is only called on a cache miss, so opening a report that
+    was made before costs no model call.
+    """
+
+    path = Path(index_dir) / CACHE_FILE
+    sig = signature(chunks)
+    if not refresh:
+        with _cache_lock:
+            hit = _load_cache(path).get(sig)
+        if hit:
+            return {**hit, "source": source, "cached": True}
+
+    base = build_report(source, chunks)
+    report = {**base, "generated_by": "rules", "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+    try:
+        gateway = make_gateway()
+        settings = getattr(gateway, "settings", None)
+        model_name = getattr(settings, "ollama_chat_model", None) or getattr(settings, "openai_chat_model", None)
+        pages = _page_texts(sorted(chunks, key=lambda c: (int(c.page or 0), c.chunk_id)))
+        text = "\n".join(_lines(pages))
+        raw = gateway.generate(_prompt(text, base["type"]), system=_SYSTEM, temperature=0.0, max_tokens=700)
+        data = _parse_json(raw)
+        if data:
+            report = {**merge_llm(base, data), "generated_by": model_name or "llm", "generated_at": report["generated_at"]}
+    except Exception as exc:  # no model / network: keep the rule-based report
+        report["llm_error"] = str(exc)[:200]
+
+    # Only a model-made report is worth keeping; a rule-based fallback is
+    # retried next time in case the model is back.
+    if report["generated_by"] != "rules":
+        with _cache_lock:
+            reports = _load_cache(path)
+            reports[sig] = {k: v for k, v in report.items() if k not in {"source", "cached", "llm_error"}}
+            _save_cache(path, reports)
+    return {**report, "cached": False}
