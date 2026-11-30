@@ -4705,6 +4705,309 @@ select {
   }
 }
 
+.board-page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px 24px;
+  flex-wrap: wrap;
+}
+
+.board-page-header .view-toggle {
+  margin-bottom: 6px;
+}
+
+.tasks-guest-note {
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.board-col-todo { --col: var(--type-request); }
+.board-col-in_progress { --col: var(--type-sr1); }
+.board-col-review { --col: #c1782a; }
+.board-col-done { --col: var(--type-signoff); }
+
+.task-add {
+  padding: 0 10px 12px;
+}
+
+.task-add-input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+}
+
+.task-add-input:focus {
+  outline: 2px solid var(--color-primary);
+  border-style: solid;
+}
+
+.task-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  cursor: grab;
+}
+
+.task-card.is-open {
+  box-shadow: 0 0 0 2px var(--color-primary);
+}
+
+.task-card-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.task-card-labels,
+.task-panel-labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.task-card-dates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.task-card-dates .is-overdue {
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+.task-label {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--label) 18%, transparent);
+  color: var(--label);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.task-label-teal { --label: #1c7a5e; }
+.task-label-blue { --label: #2d6cb5; }
+.task-label-amber { --label: #a56b12; }
+.task-label-rose { --label: #b4234a; }
+.task-label-violet { --label: #6b4fc4; }
+.task-label-slate { --label: #5c6560; }
+
+:root[data-theme="dark"] .task-label-teal { --label: #6fd3b2; }
+:root[data-theme="dark"] .task-label-blue { --label: #8eb7ef; }
+:root[data-theme="dark"] .task-label-amber { --label: #e0b15a; }
+:root[data-theme="dark"] .task-label-rose { --label: #f0a0b0; }
+:root[data-theme="dark"] .task-label-violet { --label: #c4b2f0; }
+:root[data-theme="dark"] .task-label-slate { --label: #c5ccc8; }
+
+.task-panel {
+  position: fixed;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: min(560px, calc(100vh - 16px));
+  overflow: auto;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.task-panel-title,
+.task-panel-desc,
+.task-label-name {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: inherit;
+  font: inherit;
+}
+
+.task-panel-title {
+  padding: 8px 10px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.task-panel-desc {
+  min-height: 88px;
+  padding: 8px 10px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.task-panel-dates {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.task-date-btn,
+.task-cal-text,
+.task-cal-nav,
+.task-cal-day {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.task-date-btn {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  text-align: left;
+}
+
+.task-date-btn:hover,
+.task-date-btn:focus-visible,
+.task-cal-day:hover,
+.task-cal-day:focus-visible,
+.task-cal-nav:hover,
+.task-cal-nav:focus-visible {
+  border-color: var(--color-primary);
+}
+
+.task-panel-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.task-label-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-label-name {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+
+.task-label-colors {
+  display: flex;
+  gap: 6px;
+}
+
+.task-color {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 2px solid transparent;
+  border-radius: 50%;
+  background: var(--label);
+  cursor: pointer;
+}
+
+.task-color.is-picked {
+  box-shadow: 0 0 0 2px var(--color-surface), 0 0 0 4px var(--label);
+}
+
+.task-cal-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+}
+
+.task-cal-head {
+  display: grid;
+  grid-template-columns: 32px 1fr 32px;
+  align-items: center;
+  gap: 6px;
+}
+
+.task-cal-caption {
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+
+.task-cal-nav {
+  height: 28px;
+  border-radius: var(--radius-sm);
+}
+
+.task-cal {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+
+.task-cal-dow,
+.task-cal-pad {
+  height: 22px;
+  font-size: 11px;
+  text-align: center;
+  color: var(--color-text-muted);
+}
+
+.task-cal-day {
+  height: 32px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.task-cal-day.is-today {
+  box-shadow: inset 0 0 0 1px var(--color-primary);
+}
+
+.task-cal-day.is-selected {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-ink-inverse);
+}
+
+.task-cal-actions {
+  display: flex;
+  justify-content: space-between;
+}
+
+.task-cal-text {
+  padding: 4px 8px;
+  border: 0;
+  background: none;
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.task-panel-delete {
+  align-self: flex-start;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .task-label-teal { --label: #6fd3b2; }
+  :root:not([data-theme="light"]) .task-label-blue { --label: #8eb7ef; }
+  :root:not([data-theme="light"]) .task-label-amber { --label: #e0b15a; }
+  :root:not([data-theme="light"]) .task-label-rose { --label: #f0a0b0; }
+  :root:not([data-theme="light"]) .task-label-violet { --label: #c4b2f0; }
+  :root:not([data-theme="light"]) .task-label-slate { --label: #c5ccc8; }
+}
+
 /* Sign-out in the sidebar user badge: a door-and-arrow icon. */
 .signout-icon-btn {
   display: inline-flex;

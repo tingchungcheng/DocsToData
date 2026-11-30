@@ -27,7 +27,7 @@ from backend.auth import (
     sign_up,
 )
 from backend.runtime_paths import app_data_dir, is_lambda
-from backend import doc_report, naming, workspace
+from backend import doc_report, naming, tasks_store, workspace
 from rag.pdf_parser import extract_pdf_pages
 from rag.evaluation import compute_retrieval_metrics, judge_generation
 from rag.pipeline import RagPipeline
@@ -254,6 +254,7 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 # instead of <repo>/data/uploads (see backend/runtime_paths.py).
 UPLOAD_DIR = Path(app_data_dir(BASE_DIR, "data", "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+tasks_store.configure(app_data_dir(BASE_DIR, "data", "tasks.db"))
 
 # CORS: allows the Cognito Hosted UI redirect flow and any separately-hosted
 # frontend build to call this API. Restrict via CORS_ALLOW_ORIGINS in prod.
@@ -1106,3 +1107,62 @@ def evaluate_summary(
     provider: str | None = None, user: dict[str, Any] = Depends(get_current_user)
 ) -> dict[str, object]:
     return {"status": "ok", "summary": eval_store.summary(provider=provider)}
+
+
+class TaskCreateRequest(BaseModel):
+    title: str
+    status: str = "todo"
+
+
+class TaskLabel(BaseModel):
+    name: str
+    color: str
+
+
+class TaskUpdateRequest(BaseModel):
+    title: str | None = None
+    description: str | None = None
+    status: str | None = None
+    start_date: str | None = None
+    due_date: str | None = None
+    labels: list[TaskLabel] | None = None
+    before_id: str | None = None
+
+
+def _task_call(fn):
+    try:
+        return fn()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.get("/tasks")
+def list_tasks(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    tasks = tasks_store.list_tasks(user["sub"])
+    return {"status": "ok", "tasks": tasks}
+
+
+@app.post("/tasks")
+def create_task(req: TaskCreateRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    task = _task_call(lambda: tasks_store.create_task(user["sub"], req.title, status=req.status))
+    return {"status": "ok", "task": task}
+
+
+@app.patch("/tasks/{task_id}")
+def update_task(
+    task_id: str, req: TaskUpdateRequest, user: dict[str, Any] = Depends(get_current_user)
+) -> dict[str, object]:
+    patch = req.model_dump(exclude_unset=True)
+    if "labels" in patch and patch["labels"] is not None:
+        patch["labels"] = [label.model_dump() if isinstance(label, TaskLabel) else label for label in patch["labels"]]
+    task = _task_call(lambda: tasks_store.update_task(user["sub"], task_id, patch))
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return {"status": "ok", "task": task}
+
+
+@app.delete("/tasks/{task_id}")
+def delete_task(task_id: str, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    if not tasks_store.delete_task(user["sub"], task_id):
+        raise HTTPException(status_code=404, detail="Task not found")
+    return {"status": "ok"}

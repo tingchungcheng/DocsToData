@@ -13,7 +13,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     />
-    <link rel="stylesheet" href="/frontend/styles.css?v=12" />
+    <link rel="stylesheet" href="/frontend/styles.css?v=13" />
   </head>
   <body>
     <div class="app" id="app">
@@ -52,7 +52,7 @@
           </button>
           <button class="nav-link" data-view="projects" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4" width="5" height="16" rx="1.5" /><rect x="9.5" y="4" width="5" height="11" rx="1.5" /><rect x="15.5" y="4" width="5" height="7" rx="1.5" /></svg>
-            <span data-i18n="nav.projects">Projects</span>
+            <span data-i18n="nav.projects">Projects / Tasks</span>
           </button>
           <button class="nav-link" data-view="evaluation" type="button">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>
@@ -269,24 +269,40 @@
             </div>
           </section>
 
-          <!-- Projects board ----------------------------------------- -->
+          <!-- Projects / Tasks board --------------------------------- -->
           <section class="view" id="view-projects" data-view="projects">
             <div class="view-inner view-inner-wide">
-              <div class="view-header">
-                <p class="eyebrow" data-i18n="projects.eyebrow">Delivery</p>
-                <h1 class="display" data-i18n="projects.title">Projects</h1>
-                <p class="subtitle" data-i18n="projects.sub">Each project moves from request form to sign-off. Drag a card to move it, click it to see its documents.</p>
+              <div class="view-header board-page-header">
+                <div>
+                  <p class="eyebrow" id="boardEyebrow" data-i18n="projects.eyebrow">Delivery</p>
+                  <h1 class="display" id="boardTitle" data-i18n="projects.title">Projects</h1>
+                  <p class="subtitle" id="boardSub" data-i18n="projects.sub">Each project moves from request form to sign-off. Drag a card to move it, click it to see its documents.</p>
+                </div>
+                <div class="view-toggle" id="boardSwitch" role="tablist" aria-label="Projects or tasks">
+                  <button type="button" class="view-toggle-btn active" role="tab" id="boardTabProjects" data-board="projects" aria-selected="true" data-i18n="board.projects">Projects</button>
+                  <button type="button" class="view-toggle-btn" role="tab" id="boardTabTasks" data-board="tasks" aria-selected="false" data-i18n="board.tasks">Tasks</button>
+                </div>
               </div>
 
-              <div class="library-toolbar">
-                <span class="library-count" id="projectsCount">0 projects</span>
+              <div id="projectsPane">
+                <div class="library-toolbar">
+                  <span class="library-count" id="projectsCount">0 projects</span>
+                </div>
+
+                <div id="projectsEmpty" class="empty-state hidden">
+                  <p data-i18n="projects.empty">No projects yet. Upload a project request form, or run #plan on one in Chat.</p>
+                </div>
+
+                <div class="board" id="projectsBoard"></div>
               </div>
 
-              <div id="projectsEmpty" class="empty-state hidden">
-                <p data-i18n="projects.empty">No projects yet. Upload a project request form, or run #plan on one in Chat.</p>
+              <div id="tasksPane" class="hidden">
+                <div class="library-toolbar">
+                  <span class="library-count" id="tasksCount">0 tasks</span>
+                  <span id="tasksGuestNote" class="tasks-guest-note hidden" data-i18n="tasks.guestNote">Guest tasks stay in this browser until you reload.</span>
+                </div>
+                <div class="board" id="tasksBoard"></div>
               </div>
-
-              <div class="board" id="projectsBoard"></div>
             </div>
           </section>
 

@@ -62,5 +62,11 @@ export const api = {
       body: JSON.stringify(body),
       signal,
     }),
+  patch: (path, body) =>
+    apiFetch(path, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
   del: (path) => apiFetch(path, { method: "DELETE" }),
 };

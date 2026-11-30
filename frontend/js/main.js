@@ -9,7 +9,8 @@ import { t } from "./i18n.js";
 import { activateLibrary, initLibrary } from "./library.js";
 import { introSequence } from "./motion.js";
 import { goToView, initNav, onViewChange, setNavGuard } from "./nav.js";
-import { activateProjects, initProjects } from "./projects.js";
+import { initProjects } from "./projects.js";
+import { activateWorkBoard, initTasks } from "./tasks.js";
 import { initSettings, onSettingsChange, showSettingsTab } from "./settings.js";
 import { isGuest } from "./guest.js";
 import { currentProvider, onProviderChange } from "./state.js";
@@ -36,13 +37,14 @@ async function bootstrap() {
   initHistory();
   initLibrary();
   initProjects({ onAsk: askAboutDocuments });
+  initTasks();
   initEvaluation();
 
   onViewChange((viewName) => {
     if (viewName === "rag") activateUploadRag();
     if (viewName === "history") activateHistory();
     if (viewName === "library") activateLibrary();
-    if (viewName === "projects") activateProjects();
+    if (viewName === "projects") activateWorkBoard();
     if (viewName === "evaluation") activateEvaluation();
     if (viewName === "auth") showSettingsTab("profile");
     if (viewName === "auth" || viewName === "settings") refreshAuthUi();
