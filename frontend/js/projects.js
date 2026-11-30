@@ -66,6 +66,13 @@ const keyOf = (subject) => String(subject || "").toLowerCase();
 const stageIndex = (stage) => PROJECT_STAGES.indexOf(stage);
 const prettySubject = (subject) => String(subject || "").replace(/[-_]+/g, " ").trim();
 
+/** Projects currently on the board, for the task panel's project picker. */
+export function listProjects() {
+  return [...state.cards]
+    .map((card) => ({ id: card.id, name: card.name || prettySubject(card.subject) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
 function newId() {
   return `p_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 }

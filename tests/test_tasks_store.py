@@ -62,6 +62,62 @@ class TasksStoreTest(unittest.TestCase):
         self.assertFalse(tasks_store.delete_task("grace", mine["id"]))
         self.assertEqual(tasks_store.list_tasks("ada")[0]["title"], "Mine")
 
+    def test_ticket_is_assigned_and_not_reused(self) -> None:
+        first = tasks_store.create_task("ada", "One")
+        second = tasks_store.create_task("ada", "Two")
+        self.assertEqual(first["ticket"], "TASK-001")
+        self.assertEqual(second["ticket"], "TASK-002")
+        self.assertIsNone(first["project_id"])
+
+        linked = tasks_store.update_task(
+            "ada", first["id"], {"project_id": "p_nimbus", "project_name": "Nimbus Portal"}
+        )
+        self.assertEqual(linked["ticket"], "TASK-001")
+        self.assertEqual(linked["project_id"], "p_nimbus")
+        self.assertEqual(linked["project_name"], "Nimbus Portal")
+
+        cleared = tasks_store.update_task("ada", first["id"], {"project_id": None})
+        self.assertIsNone(cleared["project_id"])
+        self.assertIsNone(cleared["project_name"])
+
+        tasks_store.delete_task("ada", second["id"])
+        third = tasks_store.create_task("ada", "Three")
+        self.assertEqual(third["ticket"], "TASK-003")
+        self.assertEqual(tasks_store.create_task("grace", "Other")["ticket"], "TASK-001")
+
+    def test_old_database_gets_tickets(self) -> None:
+        import sqlite3
+
+        path = Path(self.tmp.name) / "legacy.db"
+        conn = sqlite3.connect(path)
+        conn.execute(
+            """
+            CREATE TABLE tasks (
+                id TEXT PRIMARY KEY,
+                owner TEXT NOT NULL,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL,
+                start_date TEXT,
+                due_date TEXT,
+                labels TEXT NOT NULL DEFAULT '[]',
+                position INTEGER NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES ('old', 'ada', 'Already here', '', 'todo', NULL, NULL, '[]', 0, '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
+        )
+        conn.commit()
+        conn.close()
+
+        tasks_store.configure(path)
+        existing = tasks_store.list_tasks("ada")
+        self.assertEqual(existing[0]["ticket"], "TASK-001")
+        self.assertEqual(tasks_store.create_task("ada", "Next")["ticket"], "TASK-002")
+
     def test_rejects_bad_input(self) -> None:
         task = tasks_store.create_task("ada", "Ok")
         with self.assertRaises(ValueError):

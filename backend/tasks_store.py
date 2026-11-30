@@ -53,12 +53,15 @@ def _connect() -> sqlite3.Connection:
             CREATE TABLE IF NOT EXISTS tasks (
                 id TEXT PRIMARY KEY,
                 owner TEXT NOT NULL,
+                ticket TEXT,
                 title TEXT NOT NULL,
                 description TEXT NOT NULL DEFAULT '',
                 status TEXT NOT NULL,
                 start_date TEXT,
                 due_date TEXT,
                 labels TEXT NOT NULL DEFAULT '[]',
+                project_id TEXT,
+                project_name TEXT,
                 position INTEGER NOT NULL,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
@@ -66,8 +69,62 @@ def _connect() -> sqlite3.Connection:
             """
         )
         _CONN.execute("CREATE INDEX IF NOT EXISTS idx_tasks_owner_status ON tasks(owner, status, position)")
+        _migrate(_CONN)
         _CONN.commit()
     return _CONN
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """Add ticket and project columns to a database created before they existed."""
+
+    cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
+    if "ticket" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN ticket TEXT")
+    if "project_id" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
+    if "project_name" not in cols:
+        conn.execute("ALTER TABLE tasks ADD COLUMN project_name TEXT")
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS task_seq (
+            owner TEXT PRIMARY KEY,
+            next_n INTEGER NOT NULL
+        )
+        """
+    )
+    owners = [row["owner"] for row in conn.execute("SELECT DISTINCT owner FROM tasks")]
+    for owner in owners:
+        missing = conn.execute(
+            """
+            SELECT id FROM tasks
+            WHERE owner = ? AND (ticket IS NULL OR ticket = '')
+            ORDER BY created_at, id
+            """,
+            (owner,),
+        ).fetchall()
+        current = conn.execute("SELECT next_n FROM task_seq WHERE owner = ?", (owner,)).fetchone()
+        number = current["next_n"] if current else 0
+        for row in missing:
+            number += 1
+            conn.execute("UPDATE tasks SET ticket = ? WHERE id = ?", (f"TASK-{number:03d}", row["id"]))
+        if current:
+            if number > current["next_n"]:
+                conn.execute("UPDATE task_seq SET next_n = ? WHERE owner = ?", (number, owner))
+        elif number:
+            conn.execute("INSERT INTO task_seq (owner, next_n) VALUES (?, ?)", (owner, number))
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_owner_ticket ON tasks(owner, ticket)")
+
+
+def _issue_ticket(conn: sqlite3.Connection, owner: str) -> str:
+    """The next ticket for this user. Numbers are not reused after a delete."""
+
+    conn.execute(
+        "INSERT INTO task_seq (owner, next_n) VALUES (?, 0) ON CONFLICT(owner) DO NOTHING",
+        (owner,),
+    )
+    conn.execute("UPDATE task_seq SET next_n = next_n + 1 WHERE owner = ?", (owner,))
+    number = conn.execute("SELECT next_n FROM task_seq WHERE owner = ?", (owner,)).fetchone()[0]
+    return f"TASK-{number:03d}"
 
 
 def _check_date(value: Any) -> str | None:
@@ -97,6 +154,19 @@ def _check_title(value: Any) -> str:
     return title
 
 
+def _check_project(patch: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw_id = patch.get("project_id")
+    if raw_id is None or str(raw_id).strip() == "":
+        return None, None
+    project_id = str(raw_id).strip()
+    if len(project_id) > 80:
+        raise ValueError("project id is too long")
+    name = str(patch.get("project_name") or "").strip()
+    if len(name) > 80:
+        raise ValueError("project name is too long")
+    return project_id, name or None
+
+
 def _check_labels(value: Any) -> list[dict[str, str]]:
     if not isinstance(value, list) or len(value) > 12:
         raise ValueError("labels must be a list of at most 12")
@@ -120,12 +190,15 @@ def _check_labels(value: Any) -> list[dict[str, str]]:
 def _public(row: sqlite3.Row) -> dict[str, Any]:
     return {
         "id": row["id"],
+        "ticket": row["ticket"],
         "title": row["title"],
         "description": row["description"],
         "status": row["status"],
         "start_date": row["start_date"],
         "due_date": row["due_date"],
         "labels": json.loads(row["labels"] or "[]"),
+        "project_id": row["project_id"],
+        "project_name": row["project_name"],
         "order": row["position"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -153,12 +226,16 @@ def create_task(owner: str, title: str, status: str = "todo") -> dict[str, Any]:
             "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE owner = ? AND status = ?",
             (owner, status),
         ).fetchone()[0]
+        ticket = _issue_ticket(conn, owner)
         conn.execute(
             """
-            INSERT INTO tasks (id, owner, title, description, status, start_date, due_date, labels, position, created_at, updated_at)
-            VALUES (?, ?, ?, '', ?, NULL, NULL, '[]', ?, ?, ?)
+            INSERT INTO tasks (
+                id, owner, ticket, title, description, status, start_date, due_date,
+                labels, project_id, project_name, position, created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, '', ?, NULL, NULL, '[]', NULL, NULL, ?, ?, ?)
             """,
-            (task_id, owner, title, status, position, now, now),
+            (task_id, owner, ticket, title, status, position, now, now),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -205,6 +282,10 @@ def update_task(owner: str, task_id: str, patch: dict[str, Any]) -> dict[str, An
             fields["due_date"] = _check_date(patch["due_date"])
         if "labels" in patch:
             fields["labels"] = json.dumps(_check_labels(patch["labels"]), ensure_ascii=False)
+        if "project_id" in patch:
+            project_id, project_name = _check_project(patch)
+            fields["project_id"] = project_id
+            fields["project_name"] = project_name
         if "status" in patch:
             fields["status"] = _check_status(patch["status"])
 
