@@ -111,12 +111,12 @@ A list matches a ticket exactly, then an exact title, then a single title that c
 
 ## Where cards are stored
 
-| Who | Tasks | Projects |
-| --- | --- | --- |
-| Signed in | Rows in `data/tasks.db`, one set per Cognito user | This browser, `localStorage` key `d2d.projects.v1` |
-| Guest | Memory for this visit. Reload clears them. | The same `localStorage` list |
+| Who | Tasks | Projects | Reports |
+| --- | --- | --- | --- |
+| Signed in | `data/tasks/<id>.json`, or `data/projects/<project id>/tasks/<id>.json` when the card has a project | `data/projects/<project id>/project.json` | `data/projects/<project id>/reports/` when a project is open, otherwise `data/workspace/` |
+| Guest | Memory for this visit. Reload clears them. | This browser, `localStorage` key `d2d.projects.v1` | Not saved |
 
-A task stores `project_id` and `project_name` copied from the project card. The project list stays in the browser, so the route call is given the names from `listProjects()`.
+Ticket numbers are counted in `data/tasks/_seq` and are not reused. An older `data/tasks.db` is copied into these folders once; the database file is left in place. A cloud model still reads and writes the same folders. Cloud storage is shown in Settings and stays off until the work itself should move to the cloud.
 
 ## Examples
 
