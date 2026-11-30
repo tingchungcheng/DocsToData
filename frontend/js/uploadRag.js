@@ -5,24 +5,27 @@
 //   #compare    compare 2+ documents: pros, cons, price, recommendation
 //   #plan       summarize a project request form, recommend next steps and
 //               add or update its card on the Projects board (projects.js)
+//   #task       ask about the task board; the model may answer from the PDFs instead
 //
-// Every tool is a prompt over the existing /query RAG endpoint, so it runs on
-// whichever model is selected (Ollama by default, fully local). Results are
-// saved through /workspace/save into a folder on this computer, never to the
-// cloud. Chats are stored in this browser (see sessions.js).
+// A signed-in message with no forced tool (#summarize, #compare, #plan, #bruh)
+// goes to /route first. That call sees the filtered PDFs, then the model
+// chooses a task action or a document answer. Guest #task stays in the
+// browser. Results are saved through /workspace/save into a folder on this
+// computer, never to the cloud. Chats are stored in this browser (see sessions.js).
 //
 // The module keeps the export names the rest of the app already uses
 // (initUploadRag, activateUploadRag, clearUploadRag, refreshDocuments).
 
 import { api, ApiError, notifyAuthRequired } from "./api.js";
 import { getAccessToken } from "./auth.js";
-import { DOC_TYPES, MENU_COMMANDS, findCommand, guessDocType, parseCommand, parseJsonAnswer } from "./commands.js";
+import { DOC_TYPES, MENU_COMMANDS, findCommand, guessDocType, parseCommand, parseJsonAnswer, parseTaskAction, projectFromDocuments } from "./commands.js";
 import { API_BASE_URL } from "./config.js";
 import { blockIfGuest, getGuestData, isGuest } from "./guest.js";
 import { getLanguage, t } from "./i18n.js";
 import { renderMarkdown } from "./markdown.js";
 import { goToView } from "./nav.js";
-import { upsertProjectFromPlan } from "./projects.js";
+import { listProjects, upsertProjectFromPlan } from "./projects.js";
+import { applyTaskAction, showTasksBoard, taskBoardSnapshot } from "./tasks.js";
 import { countUp, heroIn, messageIn, pageSwap, popIn, staggerIn } from "./motion.js";
 import {
   appendMessage,
@@ -657,6 +660,12 @@ function renderMessage(msg, { animate = true } = {}) {
     if (msg.project) {
       actions.appendChild(actionButton(t("chat.openBoard"), () => goToView("projects"), "primary"));
     }
+    if (msg.tasks) {
+      actions.appendChild(actionButton(t("chat.openTasks"), () => {
+        showTasksBoard();
+        goToView("projects");
+      }, "primary"));
+    }
     if (msg.command === "summarize") {
       actions.appendChild(actionButton(t("chat.openReport"), () => showReport(buildReportText(msg.text))));
     }
@@ -814,7 +823,144 @@ function safeName(s) {
  * `retry` re-asks an earlier question with documents the user chose
  * ({ docs, auto: false }) after the answer used the wrong PDF.
  */
-async function runTool(cmd, text, signal, retry = null) {
+const TASK_BOARD_KINDS = new Set(["list", "created", "updated", "done", "deleted", "ambiguous", "nomatch", "need-project"]);
+
+function taskBits(task) {
+  const bits = [t(`tasks.col.${task.status}`)];
+  if (task.start_date) bits.push(`${t("tasks.start")} ${task.start_date}`);
+  if (task.due_date) bits.push(`${t("tasks.due")} ${task.due_date}`);
+  if (task.project_name) bits.push(task.project_name);
+  return bits;
+}
+
+function taskDetail(task) {
+  const extra = task.description ? `\n\n${task.description}` : "";
+  return `**${task.ticket || "—"}** ${task.title}\n\n${taskBits(task).join(" · ")}${extra}`;
+}
+
+function taskResultText(result) {
+  const skipped = result.projectSkipped ? `\n\n${t("chat.taskProjectSkipped")}` : "";
+  if (result.kind === "list") {
+    if (!result.tasks.length) return t(result.filtered ? "chat.taskNoneMatch" : "chat.taskNone");
+    const lines = result.tasks.map((task) => `- **${task.ticket || "—"}** ${task.title} — ${taskBits(task).join(" · ")}`);
+    return `### ${t("chat.taskListTitle")}\n\n${lines.join("\n")}${skipped}`;
+  }
+  if (result.kind === "created" || result.kind === "updated" || result.kind === "done") {
+    return `${taskDetail(result.task)}${skipped}`;
+  }
+  if (result.kind === "deleted") return t("chat.taskDeleted", { name: result.task.title });
+  if (result.kind === "cancelled") return t("chat.taskCancelled", { name: result.task.title });
+  if (result.kind === "nomatch") return t("chat.taskNoMatch", { query: result.query });
+  if (result.kind === "ambiguous") {
+    const names = result.matches.map((item) => `${item.ticket || "—"} ${item.title}`).join(", ");
+    return t("chat.taskAmbiguous", { query: result.query, names });
+  }
+  if (result.kind === "need-target") return t("chat.taskNeedTarget");
+  if (result.kind === "need-title") return t("chat.taskNeedTitle");
+  if (result.kind === "need-project") return t("chat.taskNeedProject");
+  return result.message || t("tasks.saveFailed");
+}
+
+function taskNotice(result) {
+  const task = result.task;
+  if (!task) return "";
+  if (result.kind === "created") {
+    return t("chat.taskCreated", { name: task.title, ticket: task.ticket || "—", column: t(`tasks.col.${task.status}`) });
+  }
+  if (result.kind === "updated") return t("chat.taskUpdated", { name: task.title, ticket: task.ticket || "—" });
+  if (result.kind === "done") return t("chat.taskDone", { name: task.title });
+  return "";
+}
+
+function openProject() {
+  return projectFromDocuments(selectedDocuments(), listProjects(), { query: docsQuery });
+}
+
+/** PDFs the router should see: the search hits when a filter is typed, else the checked set. */
+function routeDocuments() {
+  const selected = selectedDocuments();
+  const search = docsQuery.trim().toLowerCase();
+  const hits = search ? selected.filter((name) => name.toLowerCase().includes(search)) : [];
+  return { documents: (hits.length ? hits : selected).slice(0, 12), search };
+}
+
+async function finishTask(action) {
+  const result = await applyTaskAction(action);
+  addMessage({
+    role: "bot",
+    command: "task",
+    text: taskResultText(result),
+    tasks: TASK_BOARD_KINDS.has(result.kind),
+  });
+  const notice = taskNotice(result);
+  if (notice) system(notice);
+}
+
+async function runTaskTool(cmd, text) {
+  const projects = listProjects();
+  const contextProject = openProject();
+  const action = parseTaskAction(cmd.id, text, { projects, today: new Date(), contextProject });
+  await finishTask(action);
+}
+
+/**
+ * One model call. It sees the filtered PDFs first and returns a tool.
+ * Null means the call failed; the caller keeps its previous behavior.
+ */
+async function routeTurn(text, signal) {
+  const projects = listProjects();
+  const { documents, search } = routeDocuments();
+  const typing = addTyping();
+  try {
+    const data = await api.post(
+      "/route",
+      {
+        provider: currentProvider(),
+        message: text,
+        documents,
+        search,
+        open_project: openProject(),
+        projects: projects.map((project) => project.name),
+        tasks: await taskBoardSnapshot(),
+      },
+      { signal },
+    );
+    return data?.intent ? data : null;
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    return null;
+  } finally {
+    typing.remove();
+  }
+}
+
+async function runTool(cmd, text, signal, retry = null, routed = false) {
+  if (!routed && !retry && !isGuest() && (cmd.task || cmd.id === "ask")) {
+    const decision = await routeTurn(text, signal);
+    if (decision?.intent === "task" && decision.action) {
+      await finishTask(decision.action);
+      return;
+    }
+    if (decision?.intent === "summarize" || decision?.intent === "compare") {
+      const next = findCommand(decision.intent);
+      if (next) {
+        await runTool(next, text, signal, null, true);
+        return;
+      }
+    }
+    if (cmd.task && decision?.intent === "qa") {
+      await runTool(findCommand("ask"), text, signal, null, true);
+      return;
+    }
+    if (cmd.task) {
+      await runTaskTool(cmd, text);
+      return;
+    }
+  }
+  if (cmd.task) {
+    await runTaskTool(cmd, text);
+    return;
+  }
   if (!ensureDocumentsSelected()) return;
 
   const docs = retry ? retry.docs : targetDocuments(cmd);
@@ -1116,8 +1262,9 @@ async function saveResult(result) {
 async function submit() {
   if (busy) return;
   hideCommandMenu();
-  const clearing = (activeCommand || parseCommand(questionInput.value).command)?.id === "clear";
-  if (!clearing && blockIfGuest("Sign in to ask questions. You're viewing sample data as a guest.")) return;
+  const earlyCommand = activeCommand || parseCommand(questionInput.value).command;
+  const clearing = earlyCommand?.id === "clear";
+  if (!clearing && !earlyCommand?.task && blockIfGuest("Sign in to ask questions. You're viewing sample data as a guest.")) return;
 
   const raw = questionInput.value.trim();
   let cmd = activeCommand;

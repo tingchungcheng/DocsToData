@@ -31,6 +31,7 @@ from backend import doc_report, naming, tasks_store, workspace
 from rag.pdf_parser import extract_pdf_pages
 from rag.evaluation import compute_retrieval_metrics, judge_generation
 from rag.pipeline import RagPipeline
+from rag.route_intent import ROUTE_SYSTEM, build_route_prompt, parse_route
 from rag.pricing import estimate_chat_cost_usd, is_free_provider
 from rag.vector_store import FaissStore
 from rag_local.pipeline import LocalRagPipeline
@@ -245,6 +246,22 @@ class QueryRequest(BaseModel):
     route_text: str | None = None
     # False when the user picked the PDFs by hand after a wrong auto-pick.
     auto_route: bool = True
+
+
+class RouteRequest(BaseModel):
+    """One chat message, plus the PDFs and board the user is looking at.
+
+    English: The model picks the tool. A task action is applied in the browser.
+    中文: 由模型選擇工具。任務動作仍在瀏覽器套用。
+    """
+
+    provider: str = Field(default="ollama", pattern="^(openai|ollama)$")
+    message: str
+    documents: list[str] = Field(default_factory=list)
+    search: str = ""
+    open_project: str | None = None
+    projects: list[str] = Field(default_factory=list)
+    tasks: list[dict[str, Any]] = Field(default_factory=list)
 
 
 app = FastAPI(title="DocsToData API", version="0.2.0")
@@ -715,7 +732,31 @@ def query(req: QueryRequest, user: dict[str, Any] = Depends(get_current_user)) -
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-IMAGE_UPLOAD_EXTS = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp"}
+@app.post("/route")
+def route_message(req: RouteRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    """Choose a tool from the filtered PDFs and the user's sentence."""
+
+    _require_ollama(req.provider)
+    message = req.message.strip()
+    if not message:
+        raise HTTPException(status_code=400, detail="message is empty")
+    pipeline = RagPipeline() if req.provider == "openai" else LocalRagPipeline()
+    prompt = build_route_prompt(
+        message,
+        documents=req.documents,
+        search=req.search,
+        open_project=req.open_project,
+        projects=req.projects,
+        tasks=req.tasks,
+    )
+    try:
+        raw = pipeline.gateway.generate(prompt, system=ROUTE_SYSTEM, temperature=0.0, max_tokens=400)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    parsed = parse_route(raw, message=message, open_project=req.open_project, projects=req.projects)
+    if not parsed:
+        return {"status": "ok", "provider": req.provider, "intent": None, "action": None}
+    return {"status": "ok", "provider": req.provider, **parsed}
 
 
 def _image_to_pdf(data: bytes, suffix: str, dest: Path) -> None:
@@ -1126,6 +1167,8 @@ class TaskUpdateRequest(BaseModel):
     start_date: str | None = None
     due_date: str | None = None
     labels: list[TaskLabel] | None = None
+    project_id: str | None = None
+    project_name: str | None = None
     before_id: str | None = None
 
 
