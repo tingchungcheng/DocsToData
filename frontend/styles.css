@@ -4759,11 +4759,47 @@ select {
   box-shadow: 0 0 0 2px var(--color-primary);
 }
 
+.task-card-kicker {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-ticket {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-primary);
+}
+
+.task-card-project {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  color: var(--color-text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .task-card-title {
   margin: 0;
   font-size: 14px;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.task-project-select {
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
 }
 
 .task-card-labels,
@@ -4997,6 +5033,47 @@ select {
 
 .task-panel-delete {
   align-self: flex-start;
+}
+
+.task-confirm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: grid;
+  place-items: center;
+  padding: 24px 16px;
+  background: color-mix(in srgb, var(--color-bg) 45%, rgba(10, 30, 24, 0.35));
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+  backdrop-filter: blur(10px) saturate(1.1);
+  animation: fade-in var(--duration-base) var(--ease-standard);
+}
+
+.task-confirm {
+  width: min(420px, 100%);
+  padding: 22px 22px 18px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  animation: scale-in var(--duration-base) var(--ease-standard);
+}
+
+.task-confirm-title {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+
+.task-confirm-body {
+  margin: 0 0 18px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.task-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 
 @media (prefers-color-scheme: dark) {
