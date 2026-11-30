@@ -32,14 +32,14 @@ Options:
 
 ## Using the app
 
-Type `#` in the chat to pick a tool:
+Type `#` in the chat to pick a tool. With no tool picked, a signed-in message is read against the PDFs already filtered in the chat: the model either answers from those files or works the task board. The tools and that choice are written up in [Chat tools](task-chat.md).
 
-- `#ask`: ask a question about the selected PDFs (the default).
-- `#compare`: compare quotations and say which vendor is better, and why.
-- `#extract`: pull fields and line items out of a PO or invoice.
-- `#summarize`: build a summary report you can download.
-- `#plan`: a step-by-step plan that uses the documents.
-- `#action`: save the latest result to a local folder.
+- `#summarize`: a summary report you can download.
+- `#bruh`: the same documents, in plain words.
+- `#compare`: compare two or more documents, including price, and say which is the better choice.
+- `#plan`: read a project request, suggest next steps, and add the project to the board.
+- `#task`: check or edit tasks, or answer from the filtered PDFs. The model chooses.
+- `#clear`: clear this chat. The selected PDFs stay.
 
 Results are saved under `DOCS_WORKSPACE_DIR` (default `data/workspace`), in one folder per document type, e.g. `Invoices/2026-11/INV-20931.json`. You can rename these folders in Settings. Chats are kept in your browser and shown in History.
 
