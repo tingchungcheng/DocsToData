@@ -27,7 +27,7 @@ from backend.auth import (
     sign_up,
 )
 from backend.runtime_paths import app_data_dir, is_lambda
-from backend import doc_report, naming, tasks_store, workspace
+from backend import doc_report, naming, projects_store, tasks_store, workspace
 from rag.pdf_parser import extract_pdf_pages
 from rag.evaluation import compute_retrieval_metrics, judge_generation
 from rag.pipeline import RagPipeline
@@ -271,7 +271,9 @@ FRONTEND_DIR = BASE_DIR / "frontend"
 # instead of <repo>/data/uploads (see backend/runtime_paths.py).
 UPLOAD_DIR = Path(app_data_dir(BASE_DIR, "data", "uploads"))
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-tasks_store.configure(app_data_dir(BASE_DIR, "data", "tasks.db"))
+DATA_DIR = Path(app_data_dir(BASE_DIR, "data"))
+tasks_store.configure(DATA_DIR / "tasks.db")
+projects_store.configure(DATA_DIR / "tasks.db")
 
 # CORS: allows the Cognito Hosted UI redirect flow and any separately-hosted
 # frontend build to call this API. Restrict via CORS_ALLOW_ORIGINS in prod.
@@ -443,16 +445,35 @@ class WorkspaceSaveRequest(BaseModel):
     folder: str = Field(default="", max_length=300)
     filename: str = Field(min_length=1, max_length=200)
     content: str
+    project_id: str | None = None
 
 
 @app.get("/workspace")
 def workspace_info(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    """Recent files in data/workspace and in each project's reports folder."""
     root = workspace.workspace_root(BASE_DIR)
-    return {"root": str(root), "files": workspace.list_files(root)}
+    files = []
+    for item in workspace.list_files(root):
+        files.append({**item, "path": f"workspace/{item['path']}"})
+    files.extend(projects_store.list_reports(user["sub"]))
+    files.sort(key=lambda item: item.get("modified") or 0, reverse=True)
+    return {"root": str(DATA_DIR), "files": files[:50]}
 
 
 @app.post("/workspace/save")
 def workspace_save(req: WorkspaceSaveRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    """Save into the open project's reports folder, or data/workspace."""
+    if req.project_id:
+        try:
+            saved = projects_store.save_report(user["sub"], req.project_id, req.filename, req.content)
+        except workspace.WorkspaceError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if saved is not None:
+            return {
+                "status": "ok",
+                "path": saved.relative_to(DATA_DIR).as_posix(),
+                "absolute_path": str(saved),
+            }
     root = workspace.workspace_root(BASE_DIR)
     try:
         saved = workspace.save_file(root, req.folder, req.filename, req.content)
@@ -460,7 +481,7 @@ def workspace_save(req: WorkspaceSaveRequest, user: dict[str, Any] = Depends(get
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {
         "status": "ok",
-        "path": saved.relative_to(root).as_posix(),
+        "path": f"workspace/{saved.relative_to(root).as_posix()}",
         "absolute_path": str(saved),
     }
 
@@ -1170,6 +1191,32 @@ class TaskUpdateRequest(BaseModel):
     project_id: str | None = None
     project_name: str | None = None
     before_id: str | None = None
+
+
+class ProjectsSaveRequest(BaseModel):
+    """The whole project board for one user.
+
+    English: The browser sends every card it is showing, plus subjects the
+    user removed so a later document sync does not recreate them.
+    中文: 瀏覽器送上目前顯示的每張卡片，以及使用者移除過的主旨，避免之後
+    同步文件時又把卡片建回來。
+    """
+
+    cards: list[dict[str, Any]] = Field(default_factory=list)
+    dismissed: list[str] = Field(default_factory=list)
+
+
+@app.get("/projects")
+def list_projects(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    return projects_store.list_state(user["sub"])
+
+
+@app.post("/projects")
+def save_projects(req: ProjectsSaveRequest, user: dict[str, Any] = Depends(get_current_user)) -> dict[str, object]:
+    try:
+        return projects_store.save_state(user["sub"], req.cards, req.dismissed)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 def _task_call(fn):

@@ -14,9 +14,11 @@
 // request / SR / sign-off PDF, by the #plan tool (which also writes the
 // summary and next steps), and they move forward on their own when a PDF for
 // a later stage is uploaded. Dragging a card, or "Move to" on an open card,
-// moves it by hand. The board is kept in this browser, like chats.
+// moves it by hand. A signed-in board is saved under data/projects on this
+// computer. A guest board stays in this browser.
 
 import { api } from "./api.js";
+import { isSignedIn } from "./auth.js";
 import { PROJECT_STAGES, parseDocName } from "./commands.js";
 import { getGuestData, isGuest } from "./guest.js";
 import { t } from "./i18n.js";
@@ -30,9 +32,12 @@ const boardEl = document.getElementById("projectsBoard");
 const countEl = document.getElementById("projectsCount");
 const emptyEl = document.getElementById("projectsEmpty");
 
-let state = load();
+let state = { cards: [], dismissed: [] };
 let documents = [];
 let loaded = false;
+let serverReady = false;
+let loadPromise = null;
+let saveTimer = 0;
 let openCardId = null;
 // The card opened by the last click, so render() can animate its body in.
 let justOpenedId = null;
@@ -44,23 +49,76 @@ let askAboutDocs = null;
 // Storage
 // ---------------------------------------------------------------------------
 
-function load() {
+function readLocal() {
   try {
     const parsed = JSON.parse(window.localStorage.getItem(STORE_KEY) || "null");
     if (parsed && Array.isArray(parsed.cards)) return { cards: parsed.cards, dismissed: parsed.dismissed || [] };
   } catch {
-    // fall through
+    // A broken local copy is ignored; the server copy is the one that counts.
   }
   return { cards: [], dismissed: [] };
 }
 
-function save() {
+function writeLocal() {
   try {
     window.localStorage.setItem(STORE_KEY, JSON.stringify(state));
   } catch {
-    // Private windows can refuse storage; the board still works until reload.
+    // Private windows can refuse storage; the guest board still works until reload.
   }
 }
+
+function save() {
+  if (isGuest() || !isSignedIn()) {
+    if (isGuest()) writeLocal();
+    return;
+  }
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(flushSave, 250);
+}
+
+async function flushSave() {
+  window.clearTimeout(saveTimer);
+  saveTimer = 0;
+  if (isGuest() || !isSignedIn()) return;
+  try {
+    await api.post("/projects", { cards: state.cards, dismissed: state.dismissed });
+  } catch {
+    // The board stays on screen. The next edit tries again.
+  }
+}
+
+/** Load the signed-in board once. Guests keep the copy in this browser. */
+export function ensureProjectsLoaded() {
+  if (isGuest() || !isSignedIn()) {
+    if (!state.cards.length) state = readLocal();
+    return Promise.resolve();
+  }
+  if (serverReady) return Promise.resolve();
+  if (!loadPromise) loadPromise = pullProjects();
+  return loadPromise;
+}
+
+async function pullProjects() {
+  try {
+    let data = await api.get("/projects");
+    const migrated = window.localStorage.getItem("d2d.projects.migrated") === "1";
+    if ((!data.cards || !data.cards.length) && !migrated) {
+      const local = readLocal();
+      if (local.cards.length) data = await api.post("/projects", local);
+      window.localStorage.setItem("d2d.projects.migrated", "1");
+    }
+    state = { cards: data.cards || [], dismissed: data.dismissed || [] };
+    serverReady = true;
+  } catch (err) {
+    loadPromise = null;
+    if (err?.status === 401) return;
+    throw err;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") flushSave();
+});
 
 const keyOf = (subject) => String(subject || "").toLowerCase();
 const stageIndex = (stage) => PROJECT_STAGES.indexOf(stage);
@@ -472,6 +530,15 @@ export function initProjects({ onAsk } = {}) {
 
 export async function activateProjects() {
   loaded = true;
+  if (!isGuest()) {
+    try {
+      await ensureProjectsLoaded();
+    } catch (err) {
+      if (err?.status !== 401) showToast(err.message || t("projects.loadFailed"), "error");
+    }
+  } else if (!state.cards.length) {
+    state = readLocal();
+  }
   render();
   try {
     await loadDocuments();

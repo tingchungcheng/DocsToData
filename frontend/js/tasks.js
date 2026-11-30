@@ -10,7 +10,7 @@ import { isGuest } from "./guest.js";
 import { applyI18n, getLanguage, t } from "./i18n.js";
 import { popIn } from "./motion.js";
 import { onSettingsChange } from "./settings.js";
-import { activateProjects, listProjects } from "./projects.js";
+import { activateProjects, ensureProjectsLoaded, listProjects } from "./projects.js";
 import { showToast } from "./toast.js";
 
 const MODE_KEY = "d2d.board.v1";
@@ -782,6 +782,7 @@ async function loadTasks() {
     return;
   }
   guestTasks = null;
+  await ensureProjectsLoaded();
   const data = await api.get("/tasks");
   tasks = data.tasks || [];
   renderBoard();

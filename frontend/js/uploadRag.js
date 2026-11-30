@@ -24,7 +24,7 @@ import { blockIfGuest, getGuestData, isGuest } from "./guest.js";
 import { getLanguage, t } from "./i18n.js";
 import { renderMarkdown } from "./markdown.js";
 import { goToView } from "./nav.js";
-import { listProjects, upsertProjectFromPlan } from "./projects.js";
+import { ensureProjectsLoaded, listProjects, upsertProjectFromPlan } from "./projects.js";
 import { applyTaskAction, showTasksBoard, taskBoardSnapshot } from "./tasks.js";
 import { countUp, heroIn, messageIn, pageSwap, popIn, staggerIn } from "./motion.js";
 import {
@@ -897,6 +897,7 @@ async function finishTask(action) {
 }
 
 async function runTaskTool(cmd, text) {
+  await ensureProjectsLoaded();
   const projects = listProjects();
   const contextProject = openProject();
   const action = parseTaskAction(cmd.id, text, { projects, today: new Date(), contextProject });
@@ -908,6 +909,7 @@ async function runTaskTool(cmd, text) {
  * Null means the call failed; the caller keeps its previous behavior.
  */
 async function routeTurn(text, signal) {
+  await ensureProjectsLoaded();
   const projects = listProjects();
   const { documents, search } = routeDocuments();
   const typing = addTyping();
@@ -1246,10 +1248,14 @@ async function retryWithDocuments(msg, docs) {
 async function saveResult(result) {
   if (blockIfGuest("Sign in to save files. You're viewing sample data as a guest.")) return;
   try {
+    await ensureProjectsLoaded();
+    const projectName = openProject();
+    const project = projectName ? listProjects().find((item) => item.name === projectName) : null;
     const data = await api.post("/workspace/save", {
       folder: folderFor(result.docType),
       filename: result.filename,
       content: result.content,
+      project_id: project?.id || null,
     });
     system(t("chat.saved", { path: data.path }));
     showToast(t("chat.saved", { path: data.path }), "success");
