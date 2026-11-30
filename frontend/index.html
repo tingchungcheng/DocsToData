@@ -13,7 +13,7 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap"
     />
-    <link rel="stylesheet" href="/frontend/styles.css?v=15" />
+    <link rel="stylesheet" href="/frontend/styles.css?v=16" />
   </head>
   <body>
     <div class="app" id="app">
@@ -569,6 +569,8 @@
                     <div class="card">
                       <h2 data-i18n="settings.workspace">Local folders</h2>
                       <p class="card-hint" data-i18n="settings.workspaceHint">Saved results go to a folder on this computer. Nothing is uploaded to the cloud.</p>
+                      <div class="choice-grid" id="storageChoices"></div>
+                      <p class="card-hint" data-i18n="settings.storageHint">The model can be local or in the cloud. These folders stay on this computer until cloud storage is turned on.</p>
                       <p class="workspace-root">
                         <span data-i18n="settings.workspaceRoot">Saving to</span>
                         <code id="workspaceRoot">data/workspace</code>

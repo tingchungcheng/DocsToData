@@ -161,6 +161,32 @@ function renderPanels() {
     settings.theme,
     (id) => updateSettings({ theme: id })
   );
+  renderStorage();
+}
+
+function renderStorage() {
+  const container = document.getElementById("storageChoices");
+  if (!container) return;
+  const items = [
+    { id: "local", title: t("settings.storageLocal"), sub: t("settings.storageLocalSub"), disabled: false },
+    { id: "cloud", title: t("settings.storageCloud"), sub: t("settings.storageCloudSub"), disabled: true },
+  ];
+  container.replaceChildren();
+  for (const item of items) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `choice${item.id === "local" ? " active" : ""}`;
+    btn.disabled = item.disabled;
+    btn.setAttribute("aria-pressed", String(item.id === "local"));
+    const title = document.createElement("span");
+    title.className = "choice-title";
+    title.textContent = item.title;
+    const sub = document.createElement("span");
+    sub.className = "choice-sub";
+    sub.textContent = item.sub;
+    btn.append(title, sub);
+    container.appendChild(btn);
+  }
 }
 
 function bindInput(id, read, write) {
