@@ -1,323 +1,446 @@
-"""SQLite storage for the Tasks board (`data/tasks.db`).
+"""Tasks as JSON files under the local data folder.
 
-English: One row per task, scoped to the signed-in user (`owner`). Guest mode
-never calls this module; the browser keeps those tasks itself.
-中文: 每筆任務一列，以登入使用者（`owner`）隔離。訪客模式不走這裡，任務只留在瀏覽器。
+English: A task with a project lives at data/projects/<id>/tasks/<id>.json.
+         A task with no project lives at data/tasks/<id>.json. Ticket numbers
+         are counted in data/tasks/_seq and are never reused. An older
+         tasks.db is copied in once; the database file is left in place.
+中文: 有專案的任務寫在 data/projects/<id>/tasks/<id>.json，沒有專案的寫在
+      data/tasks/<id>.json。票號記在 data/tasks/_seq，刪除後不重用。舊的
+      tasks.db 只匯入一次，資料庫檔案留在原處。
 """
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 STATUSES = ("todo", "in_progress", "review", "done")
-LABEL_COLORS = ("teal", "blue", "amber", "rose", "violet", "slate")
+LABEL_COLORS = ("gray", "red", "orange", "yellow", "green", "teal", "blue", "purple")
+_UNSET = object()
+_SAFE = re.compile(r"[^A-Za-z0-9_-]+")
 
-_LOCK = threading.Lock()
-_PATH: Path | None = None
-_CONN: sqlite3.Connection | None = None
+_lock = threading.Lock()
+_root: Path | None = None
+_index: dict[str, Path] = {}
 
 
 def configure(path: str | Path) -> None:
-    """Point the store at a database file and create the table if needed."""
+    """Point the store at a data folder.
 
-    global _PATH, _CONN
-    with _LOCK:
-        if _CONN is not None:
-            _CONN.close()
-            _CONN = None
-        _PATH = Path(path)
-        _connect()
+    A path ending in tasks.db uses that file's parent, so existing callers
+    and tests keep passing data/tasks.db.
+    """
+    given = Path(path)
+    root = given.parent if given.name.endswith(".db") else given
+    with _lock:
+        global _root
+        _root = root
+        _index.clear()
+        (root / "tasks").mkdir(parents=True, exist_ok=True)
+        (root / "projects").mkdir(parents=True, exist_ok=True)
+        if given.suffix == ".db" and given.is_file():
+            _import_sqlite(given)
+        _reindex()
+
+
+def _data_root() -> Path:
+    if _root is None:
+        raise RuntimeError("Task store is not configured.")
+    return _root
+
+
+def _safe(value: str) -> str:
+    cleaned = _SAFE.sub("_", str(value)).strip("_")
+    if not cleaned:
+        raise ValueError("Invalid id.")
+    return cleaned[:80]
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(timezone.utc).isoformat()
 
 
-def _connect() -> sqlite3.Connection:
-    global _CONN
-    if _PATH is None:
-        raise RuntimeError("tasks store is not configured")
-    if _CONN is None:
-        _PATH.parent.mkdir(parents=True, exist_ok=True)
-        _CONN = sqlite3.connect(_PATH, check_same_thread=False)
-        _CONN.row_factory = sqlite3.Row
-        _CONN.execute("PRAGMA journal_mode=WAL")
-        _CONN.execute(
-            """
-            CREATE TABLE IF NOT EXISTS tasks (
-                id TEXT PRIMARY KEY,
-                owner TEXT NOT NULL,
-                ticket TEXT,
-                title TEXT NOT NULL,
-                description TEXT NOT NULL DEFAULT '',
-                status TEXT NOT NULL,
-                start_date TEXT,
-                due_date TEXT,
-                labels TEXT NOT NULL DEFAULT '[]',
-                project_id TEXT,
-                project_name TEXT,
-                position INTEGER NOT NULL,
-                created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-        _CONN.execute("CREATE INDEX IF NOT EXISTS idx_tasks_owner_status ON tasks(owner, status, position)")
-        _migrate(_CONN)
-        _CONN.commit()
-    return _CONN
+def _clean_text(value: object, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
 
 
-def _migrate(conn: sqlite3.Connection) -> None:
-    """Add ticket and project columns to a database created before they existed."""
-
-    cols = {row["name"] for row in conn.execute("PRAGMA table_info(tasks)")}
-    if "ticket" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN ticket TEXT")
-    if "project_id" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN project_id TEXT")
-    if "project_name" not in cols:
-        conn.execute("ALTER TABLE tasks ADD COLUMN project_name TEXT")
-    conn.execute(
-        """
-        CREATE TABLE IF NOT EXISTS task_seq (
-            owner TEXT PRIMARY KEY,
-            next_n INTEGER NOT NULL
-        )
-        """
-    )
-    owners = [row["owner"] for row in conn.execute("SELECT DISTINCT owner FROM tasks")]
-    for owner in owners:
-        missing = conn.execute(
-            """
-            SELECT id FROM tasks
-            WHERE owner = ? AND (ticket IS NULL OR ticket = '')
-            ORDER BY created_at, id
-            """,
-            (owner,),
-        ).fetchall()
-        current = conn.execute("SELECT next_n FROM task_seq WHERE owner = ?", (owner,)).fetchone()
-        number = current["next_n"] if current else 0
-        for row in missing:
-            number += 1
-            conn.execute("UPDATE tasks SET ticket = ? WHERE id = ?", (f"TASK-{number:03d}", row["id"]))
-        if current:
-            if number > current["next_n"]:
-                conn.execute("UPDATE task_seq SET next_n = ? WHERE owner = ?", (number, owner))
-        elif number:
-            conn.execute("INSERT INTO task_seq (owner, next_n) VALUES (?, ?)", (owner, number))
-    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_owner_ticket ON tasks(owner, ticket)")
-
-
-def _issue_ticket(conn: sqlite3.Connection, owner: str) -> str:
-    """The next ticket for this user. Numbers are not reused after a delete."""
-
-    conn.execute(
-        "INSERT INTO task_seq (owner, next_n) VALUES (?, 0) ON CONFLICT(owner) DO NOTHING",
-        (owner,),
-    )
-    conn.execute("UPDATE task_seq SET next_n = next_n + 1 WHERE owner = ?", (owner,))
-    number = conn.execute("SELECT next_n FROM task_seq WHERE owner = ?", (owner,)).fetchone()[0]
-    return f"TASK-{number:03d}"
-
-
-def _check_date(value: Any) -> str | None:
+def _check_date(value: object, field: str) -> str | None:
     if value is None or value == "":
         return None
-    if not isinstance(value, str):
-        raise ValueError("date must be YYYY-MM-DD")
+    text = str(value).strip()
     try:
-        datetime.strptime(value, "%Y-%m-%d")
+        datetime.strptime(text, "%Y-%m-%d")
     except ValueError as exc:
-        raise ValueError("date must be YYYY-MM-DD") from exc
-    return value
+        raise ValueError(f"{field} must be YYYY-MM-DD.") from exc
+    return text
 
 
-def _check_status(value: Any) -> str:
-    if value not in STATUSES:
-        raise ValueError(f"status must be one of: {', '.join(STATUSES)}")
-    return value
-
-
-def _check_title(value: Any) -> str:
-    title = str(value or "").strip()
-    if not title:
-        raise ValueError("title is required")
-    if len(title) > 200:
-        raise ValueError("title is too long")
-    return title
-
-
-def _check_project(patch: dict[str, Any]) -> tuple[str | None, str | None]:
-    raw_id = patch.get("project_id")
-    if raw_id is None or str(raw_id).strip() == "":
-        return None, None
-    project_id = str(raw_id).strip()
-    if len(project_id) > 80:
-        raise ValueError("project id is too long")
-    name = str(patch.get("project_name") or "").strip()
-    if len(name) > 80:
-        raise ValueError("project name is too long")
-    return project_id, name or None
-
-
-def _check_labels(value: Any) -> list[dict[str, str]]:
-    if not isinstance(value, list) or len(value) > 12:
-        raise ValueError("labels must be a list of at most 12")
+def _check_labels(value: object) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise ValueError("labels must be a list.")
     seen: set[str] = set()
     labels: list[dict[str, str]] = []
-    for item in value:
+    for item in value[:12]:
         if not isinstance(item, dict):
-            raise ValueError("each label needs a name and a color")
-        name = str(item.get("name") or "").strip()
-        color = item.get("color")
-        if not name or len(name) > 32 or color not in LABEL_COLORS:
-            raise ValueError("each label needs a name and a color")
-        key = name.casefold()
-        if key in seen:
+            raise ValueError("Each label needs a name and a color.")
+        name = _clean_text(item.get("name"), 24)
+        color = str(item.get("color") or "gray")
+        if color not in LABEL_COLORS:
+            raise ValueError("Unknown label color.")
+        if not name or name.casefold() in seen:
             continue
-        seen.add(key)
+        seen.add(name.casefold())
         labels.append({"name": name, "color": color})
     return labels
 
 
-def _public(row: sqlite3.Row) -> dict[str, Any]:
+def _check_project(patch: dict) -> tuple[str | None, str | None] | None:
+    if "project_id" not in patch and "project_name" not in patch:
+        return None
+    project_id = _clean_text(patch.get("project_id"), 40) or None
+    project_name = _clean_text(patch.get("project_name"), 80) or None
+    if project_id and not project_name:
+        raise ValueError("A project link needs a name.")
+    if project_name and not project_id:
+        raise ValueError("A project link needs an id.")
+    return project_id, project_name
+
+
+def _task_path(task: dict) -> Path:
+    name = f"{_safe(task['id'])}.json"
+    project_id = task.get("project_id")
+    if project_id:
+        return _data_root() / "projects" / _safe(project_id) / "tasks" / name
+    return _data_root() / "tasks" / name
+
+
+def _iter_files() -> list[Path]:
+    root = _data_root()
+    found: list[Path] = []
+    tasks_dir = root / "tasks"
+    if tasks_dir.is_dir():
+        found.extend(p for p in tasks_dir.glob("*.json") if p.is_file())
+    projects = root / "projects"
+    if projects.is_dir():
+        found.extend(p for p in projects.glob("*/tasks/*.json") if p.is_file())
+    return found
+
+
+def _read_file(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) and data.get("id") else None
+
+
+def _reindex() -> None:
+    _index.clear()
+    for path in _iter_files():
+        task = _read_file(path)
+        if task:
+            _index[str(task["id"])] = path
+
+
+def _write(task: dict) -> None:
+    path = _task_path(task)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = json.dumps(task, ensure_ascii=False, indent=2)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(blob, encoding="utf-8")
+    temporary.replace(path)
+    previous = _index.get(task["id"])
+    if previous and previous != path and previous.is_file():
+        previous.unlink()
+    _index[task["id"]] = path
+
+
+def _load(task_id: str) -> dict | None:
+    path = _index.get(task_id)
+    if path is None or not path.is_file():
+        _reindex()
+        path = _index.get(task_id)
+    if path is None:
+        return None
+    return _read_file(path)
+
+
+def _owned(owner: str) -> list[dict]:
+    rows = []
+    for task_id in list(_index):
+        task = _load(task_id)
+        if task and task.get("owner") == owner:
+            rows.append(task)
+    return rows
+
+
+def _seq_path(owner: str) -> Path:
+    return _data_root() / "tasks" / "_seq" / f"{_safe(owner)}.json"
+
+
+def _issue_ticket(owner: str) -> str:
+    path = _seq_path(owner)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    next_n = 0
+    if path.is_file():
+        try:
+            next_n = int(json.loads(path.read_text(encoding="utf-8")).get("next_n") or 0)
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            next_n = 0
+    next_n += 1
+    path.write_text(json.dumps({"next_n": next_n}), encoding="utf-8")
+    return f"TASK-{next_n:03d}"
+
+
+def _public(task: dict) -> dict:
     return {
-        "id": row["id"],
-        "ticket": row["ticket"],
-        "title": row["title"],
-        "description": row["description"],
-        "status": row["status"],
-        "start_date": row["start_date"],
-        "due_date": row["due_date"],
-        "labels": json.loads(row["labels"] or "[]"),
-        "project_id": row["project_id"],
-        "project_name": row["project_name"],
-        "order": row["position"],
-        "created_at": row["created_at"],
-        "updated_at": row["updated_at"],
+        "id": task["id"],
+        "ticket": task.get("ticket") or "",
+        "title": task.get("title") or "",
+        "description": task.get("description") or "",
+        "status": task.get("status") or "todo",
+        "start_date": task.get("start_date"),
+        "due_date": task.get("due_date"),
+        "labels": task.get("labels") or [],
+        "project_id": task.get("project_id"),
+        "project_name": task.get("project_name"),
+        "order": task.get("order") or 0,
+        "created_at": task.get("created_at"),
+        "updated_at": task.get("updated_at"),
     }
 
 
-def list_tasks(owner: str) -> list[dict[str, Any]]:
-    with _LOCK:
-        conn = _connect()
-        rows = conn.execute(
-            "SELECT * FROM tasks WHERE owner = ? ORDER BY status, position, created_at",
-            (owner,),
-        ).fetchall()
-    return [_public(row) for row in rows]
+def _import_sqlite(db_path: Path) -> None:
+    """Copy an older tasks.db into the folders once."""
+    marker = _data_root() / "tasks" / ".imported-from-sqlite"
+    if marker.is_file():
+        return
+    try:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "tasks" not in tables:
+            conn.close()
+            return
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(tasks)")}
+        rows = [dict(row) for row in conn.execute("SELECT * FROM tasks")]
+        seq_rows = []
+        if "task_seq" in tables:
+            seq_rows = [dict(row) for row in conn.execute("SELECT owner, next_n FROM task_seq")]
+        conn.close()
+    except sqlite3.Error:
+        return
+
+    per_owner: dict[str, int] = {}
+    for row in rows:
+        owner = str(row.get("owner") or "")
+        ticket = row.get("ticket") if "ticket" in columns else None
+        if not ticket:
+            per_owner[owner] = per_owner.get(owner, 0) + 1
+            ticket = f"TASK-{per_owner[owner]:03d}"
+        else:
+            number = _ticket_number(str(ticket))
+            per_owner[owner] = max(per_owner.get(owner, 0), number)
+        labels = row.get("labels") or "[]"
+        if isinstance(labels, str):
+            try:
+                labels = json.loads(labels)
+            except json.JSONDecodeError:
+                labels = []
+        task = {
+            "id": row["id"],
+            "owner": owner,
+            "ticket": ticket,
+            "title": row.get("title") or "",
+            "description": row.get("description") or "",
+            "status": row.get("status") or "todo",
+            "start_date": row.get("start_date"),
+            "due_date": row.get("due_date"),
+            "labels": labels if isinstance(labels, list) else [],
+            "project_id": row.get("project_id") if "project_id" in columns else None,
+            "project_name": row.get("project_name") if "project_name" in columns else None,
+            "order": row.get("position") or 0,
+            "created_at": row.get("created_at"),
+            "updated_at": row.get("updated_at"),
+        }
+        if task["id"] not in _index:
+            _write(task)
+
+    known = {str(row["owner"]): int(row["next_n"]) for row in seq_rows}
+    for owner, counted in per_owner.items():
+        next_n = max(known.get(owner, 0), counted)
+        path = _seq_path(owner)
+        if path.is_file():
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"next_n": next_n}), encoding="utf-8")
+    marker.write_text("ok\n", encoding="utf-8")
 
 
-def create_task(owner: str, title: str, status: str = "todo") -> dict[str, Any]:
-    title = _check_title(title)
-    status = _check_status(status)
-    now = _now()
-    task_id = uuid.uuid4().hex
-    with _LOCK:
-        conn = _connect()
-        position = conn.execute(
-            "SELECT COALESCE(MAX(position), -1) + 1 FROM tasks WHERE owner = ? AND status = ?",
-            (owner, status),
-        ).fetchone()[0]
-        ticket = _issue_ticket(conn, owner)
-        conn.execute(
-            """
-            INSERT INTO tasks (
-                id, owner, ticket, title, description, status, start_date, due_date,
-                labels, project_id, project_name, position, created_at, updated_at
-            )
-            VALUES (?, ?, ?, ?, '', ?, NULL, NULL, '[]', NULL, NULL, ?, ?, ?)
-            """,
-            (task_id, owner, ticket, title, status, position, now, now),
-        )
-        conn.commit()
-        row = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    return _public(row)
+def _ticket_number(ticket: str) -> int:
+    match = re.fullmatch(r"TASK-(\d+)", ticket or "")
+    return int(match.group(1)) if match else 0
 
 
-def _place(conn: sqlite3.Connection, owner: str, task_id: str, status: str, before_id: str | None) -> None:
-    conn.execute("UPDATE tasks SET status = ? WHERE id = ? AND owner = ?", (status, task_id, owner))
-    ids = [
-        row["id"]
-        for row in conn.execute(
-            "SELECT id FROM tasks WHERE owner = ? AND status = ? AND id != ? ORDER BY position, created_at",
-            (owner, status, task_id),
-        )
-    ]
-    if before_id in ids:
-        ids.insert(ids.index(before_id), task_id)
-    else:
-        ids.append(task_id)
-    for index, item_id in enumerate(ids):
-        conn.execute("UPDATE tasks SET position = ? WHERE id = ?", (index, item_id))
+def list_tasks(owner: str) -> list[dict]:
+    with _lock:
+        rows = _owned(owner)
+    rows.sort(key=lambda task: (task.get("status") or "", task.get("order") or 0, task.get("created_at") or ""))
+    return [_public(task) for task in rows]
 
 
-def update_task(owner: str, task_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
-    """Apply the keys present in `patch`. `before_id` (or a new status) reorders the card."""
+def create_task(owner: str, title: str, status: str = "todo") -> dict:
+    clean_title = _clean_text(title, 140)
+    if not clean_title:
+        raise ValueError("A task needs a title.")
+    if status not in STATUSES:
+        raise ValueError("Unknown status.")
+    with _lock:
+        stamp = _now()
+        task = {
+            "id": uuid.uuid4().hex,
+            "owner": owner,
+            "ticket": _issue_ticket(owner),
+            "title": clean_title,
+            "description": "",
+            "status": status,
+            "start_date": None,
+            "due_date": None,
+            "labels": [],
+            "project_id": None,
+            "project_name": None,
+            "order": _next_order(owner, status),
+            "created_at": stamp,
+            "updated_at": stamp,
+        }
+        _write(task)
+    return _public(task)
 
-    with _LOCK:
-        conn = _connect()
-        row = conn.execute("SELECT * FROM tasks WHERE id = ? AND owner = ?", (task_id, owner)).fetchone()
-        if row is None:
+
+def _next_order(owner: str, status: str) -> int:
+    orders = [task.get("order") or 0 for task in _owned(owner) if task.get("status") == status]
+    return (max(orders) + 1) if orders else 0
+
+
+def update_task(owner: str, task_id: str, patch: dict) -> dict | None:
+    with _lock:
+        task = _load(task_id)
+        if not task or task.get("owner") != owner:
             return None
-
-        fields: dict[str, Any] = {}
         if "title" in patch:
-            fields["title"] = _check_title(patch["title"])
+            title = _clean_text(patch.get("title"), 140)
+            if not title:
+                raise ValueError("A task needs a title.")
+            task["title"] = title
         if "description" in patch:
-            description = str(patch["description"] or "").strip()
-            if len(description) > 4000:
-                raise ValueError("description is too long")
-            fields["description"] = description
+            task["description"] = _clean_text(patch.get("description"), 2000)
         if "start_date" in patch:
-            fields["start_date"] = _check_date(patch["start_date"])
+            task["start_date"] = _check_date(patch.get("start_date"), "start_date")
         if "due_date" in patch:
-            fields["due_date"] = _check_date(patch["due_date"])
+            task["due_date"] = _check_date(patch.get("due_date"), "due_date")
         if "labels" in patch:
-            fields["labels"] = json.dumps(_check_labels(patch["labels"]), ensure_ascii=False)
-        if "project_id" in patch:
-            project_id, project_name = _check_project(patch)
-            fields["project_id"] = project_id
-            fields["project_name"] = project_name
-        if "status" in patch:
-            fields["status"] = _check_status(patch["status"])
+            task["labels"] = _check_labels(patch.get("labels"))
+        if "status" in patch and patch["status"] not in STATUSES:
+            raise ValueError("Unknown status.")
+        linked = _check_project(patch)
+        if linked is not None:
+            task["project_id"], task["project_name"] = linked
+        old_status = task.get("status")
+        new_status = patch.get("status", old_status)
+        before_id = patch["before_id"] if "before_id" in patch else _UNSET
+        if new_status != old_status or before_id is not _UNSET:
+            _place(owner, task, new_status, None if before_id is _UNSET else before_id)
+        task["updated_at"] = _now()
+        _write(task)
+        current = _load(task_id)
+    return _public(current) if current else None
 
-        status = fields.get("status", row["status"])
-        reorder = "status" in patch or "before_id" in patch
-        if reorder:
-            before_id = patch.get("before_id")
-            if before_id is not None and not isinstance(before_id, str):
-                raise ValueError("before_id must be a task id")
-            _place(conn, owner, task_id, status, before_id)
-            fields.pop("status", None)
 
-        if fields:
-            fields["updated_at"] = _now()
-            assignments = ", ".join(f"{key} = ?" for key in fields)
-            conn.execute(
-                f"UPDATE tasks SET {assignments} WHERE id = ? AND owner = ?",
-                (*fields.values(), task_id, owner),
-            )
-        elif reorder:
-            conn.execute(
-                "UPDATE tasks SET updated_at = ? WHERE id = ? AND owner = ?",
-                (_now(), task_id, owner),
-            )
-        conn.commit()
-        updated = conn.execute("SELECT * FROM tasks WHERE id = ?", (task_id,)).fetchone()
-    return _public(updated)
+def _place(owner: str, task: dict, status: str, before_id: str | None) -> None:
+    """Reorder one column and write every card whose order changed."""
+    column = [row for row in _owned(owner) if row["id"] != task["id"] and row.get("status") == status]
+    column.sort(key=lambda row: (row.get("order") or 0, row.get("created_at") or ""))
+    insert_at = len(column)
+    if before_id:
+        for index, row in enumerate(column):
+            if row["id"] == before_id:
+                insert_at = index
+                break
+    task["status"] = status
+    column.insert(insert_at, task)
+    for index, row in enumerate(column):
+        if row.get("order") != index or row["id"] == task["id"]:
+            row["order"] = index
+            if row["id"] != task["id"]:
+                row["updated_at"] = _now()
+                _write(row)
+    task["order"] = insert_at
 
 
 def delete_task(owner: str, task_id: str) -> bool:
-    with _LOCK:
-        conn = _connect()
-        cur = conn.execute("DELETE FROM tasks WHERE id = ? AND owner = ?", (task_id, owner))
-        conn.commit()
-        return cur.rowcount > 0
+    with _lock:
+        task = _load(task_id)
+        if not task or task.get("owner") != owner:
+            return False
+        path = _index.get(task_id)
+        if path and path.is_file():
+            path.unlink()
+        _index.pop(task_id, None)
+        _pack(owner, task.get("status") or "todo")
+    return True
+
+
+def _pack(owner: str, status: str) -> None:
+    column = [row for row in _owned(owner) if row.get("status") == status]
+    column.sort(key=lambda row: (row.get("order") or 0, row.get("created_at") or ""))
+    for index, row in enumerate(column):
+        if row.get("order") == index:
+            continue
+        row["order"] = index
+        row["updated_at"] = _now()
+        _write(row)
+
+
+def release_project(owner: str, project_id: str) -> None:
+    """Move a project's tasks back to data/tasks when its card is removed."""
+    with _lock:
+        for task in _owned(owner):
+            if task.get("project_id") != project_id:
+                continue
+            task["project_id"] = None
+            task["updated_at"] = _now()
+            _write(task)
+
+
+def attach_by_name(owner: str, cards: list[dict]) -> None:
+    """Point a task at the one card that still has its project name.
+
+    English: An older card id can linger on a task after the board rebuilt
+    the card. The name is enough when only one card uses it.
+    中文: 看板重建卡片後，任務上可能還留著舊的卡片 id。名稱只對到一張卡片時就改過去。
+    """
+    by_name: dict[str, list[str]] = {}
+    live = set()
+    for card in cards:
+        name = card.get("name") or ""
+        project_id = card.get("id") or ""
+        if not name or not project_id:
+            continue
+        live.add(project_id)
+        by_name.setdefault(name, []).append(project_id)
+    with _lock:
+        for task in _owned(owner):
+            name = task.get("project_name") or ""
+            matches = by_name.get(name) or []
+            if len(matches) != 1 or task.get("project_id") in live:
+                continue
+            if task.get("project_id") == matches[0]:
+                continue
+            task["project_id"] = matches[0]
+            task["updated_at"] = _now()
+            _write(task)

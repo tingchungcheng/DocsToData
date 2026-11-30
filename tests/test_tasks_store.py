@@ -73,12 +73,14 @@ class TasksStoreTest(unittest.TestCase):
             "ada", first["id"], {"project_id": "p_nimbus", "project_name": "Nimbus Portal"}
         )
         self.assertEqual(linked["ticket"], "TASK-001")
+        self.assertTrue((Path(self.tmp.name) / "projects" / "p_nimbus" / "tasks").is_dir())
         self.assertEqual(linked["project_id"], "p_nimbus")
         self.assertEqual(linked["project_name"], "Nimbus Portal")
 
         cleared = tasks_store.update_task("ada", first["id"], {"project_id": None})
         self.assertIsNone(cleared["project_id"])
         self.assertIsNone(cleared["project_name"])
+        self.assertTrue((Path(self.tmp.name) / "tasks" / f"{first['id']}.json").is_file())
 
         tasks_store.delete_task("ada", second["id"])
         third = tasks_store.create_task("ada", "Three")
