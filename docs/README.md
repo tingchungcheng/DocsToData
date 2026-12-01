@@ -2,6 +2,64 @@
 
 DocsToData lets you chat with your PDFs (quotations, purchase orders, invoices, project requests) and keep the answers, projects, and tasks as files on your own computer. It runs on your machine with local Ollama models by default. OpenAI is optional and still uses those same folders.
 
+## Interface
+
+These are the screens at http://localhost:8000/.
+
+### Chat
+
+A new chat. Drop in PDFs, or start from compare, summarize, or plan.
+
+![New chat, with compare, summarize, and plan](../screenshots/1.landing.png)
+
+An answer drawn from the PDFs in the chat, with the pages it used.
+
+![Chat answer with the source pages underneath](../screenshots/2-0.RAG.png)
+
+Type `#` to pick a tool.
+
+![The # tool menu open over the chat](../screenshots/2-1.RAG-skills.png)
+
+Teach opens the steps for the last upload or question: read, tokenize, chunk, embed, and save.
+
+![Teach mode, with the upload steps beside the chat](../screenshots/3.teach-mode.png)
+
+The PDFs in this chat. Checked files are the ones the next message uses, and each file has a type.
+
+![The document list, with a type on every PDF](../screenshots/4.files-filter.png)
+
+### Library
+
+Indexed PDFs, with page and chunk counts and the reader that extracted the text (PyMuPDF or Tesseract).
+
+![Library cards for the indexed PDFs](../screenshots/5.library-uploads-1.png)
+
+Open a card for its document report: a short summary and the fields pulled from that PDF.
+
+![Document report for one project request](../screenshots/6.library-uploads-2.png)
+
+### Projects and tasks
+
+A project moves from request to sign-off. Open a column to see that project's documents.
+
+![Projects board, with one project opened](../screenshots/7-0.projects.png)
+
+Tasks sit on the board beside it. Each card has a ticket and a project.
+
+![Tasks board, with one task opened](../screenshots/7-1.tasks.png)
+
+### Evaluation
+
+Saved questions, run against the indexed PDFs. The page shows retrieval and answer scores, speed, and the pass rate.
+
+![Evaluation scores, saved test cases, and a new run](../screenshots/8.evals.png)
+
+### Settings
+
+Local folders is where projects, tasks, and reports are written. Cloud storage is shown and stays off.
+
+![Settings, on the local folders page](../screenshots/9.settings.png)
+
 ## Quick start
 
 From the project folder, run:
@@ -216,6 +274,7 @@ sam deploy --parameter-overrides OpenAiApiKey=sk-... BudgetAlertEmail=you@exampl
 ├── rag_local/          Ollama pipeline (local)
 ├── rag_aws/            Bedrock pipeline (AWS)
 ├── frontend/           Web UI, plain JavaScript, no build step
+├── screenshots/        UI screens embedded in docs/README.md
 ├── data/               Uploads, indexes, projects, tasks, and saved results (not in git)
 ├── docs/               README, changelog, architecture notes
 ├── Dockerfile          Image for Cloud Run and local Docker
