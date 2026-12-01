@@ -62,7 +62,7 @@ Local folders is where projects, tasks, and reports are written. Cloud storage i
 
 ## Quick start
 
-From the project folder, run:
+From the project folder, run the dependencies installation script:
 
 ```bash
 ./start.sh
