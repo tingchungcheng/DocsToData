@@ -1,8 +1,8 @@
 {
   "_comment": "Hardcoded, non-usable demo data shown in guest-preview mode only. Never touches the backend. Numbers/text are illustrative samples.",
   "documents": [
-    { "source": "Sample Proposal - Phase 4.pdf", "pages": 11, "chunks": 11 },
-    { "source": "Quotation 2512_001 (Demo).pdf", "pages": 1, "chunks": 1 },
+    { "source": "Sample Proposal - Phase 4.pdf", "pages": 11, "chunks": 11, "reader": "pymupdf", "text_pages": 11, "ocr_pages": 0 },
+    { "source": "Quotation 2512_001 (Demo).pdf", "pages": 1, "chunks": 1, "reader": "tesseract", "text_pages": 0, "ocr_pages": 1 },
     { "source": "Quotation 2512_002 (Demo).pdf", "pages": 1, "chunks": 1 },
     { "source": "5-Star Features Overview.pdf", "pages": 3, "chunks": 4 },
     { "source": "Statement of Requirements.pdf", "pages": 6, "chunks": 6 }

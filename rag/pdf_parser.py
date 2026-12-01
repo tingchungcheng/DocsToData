@@ -73,6 +73,58 @@ def ocr_page(page: fitz.Page) -> str:
         return ""
 
 
+def _reader_summary(text_pages: int, ocr_pages: int) -> dict[str, object]:
+    """One label for the whole file: pymupdf, tesseract, or mixed."""
+
+    if text_pages and ocr_pages:
+        reader = "mixed"
+    elif ocr_pages:
+        reader = "tesseract"
+    elif text_pages:
+        reader = "pymupdf"
+    else:
+        reader = None
+    return {"reader": reader, "text_pages": text_pages, "ocr_pages": ocr_pages}
+
+
+def extract_pdf_pages_with_reader(pdf_path: str) -> tuple[list[tuple[int, str]], dict[str, object]]:
+    """Extract page text and count which reader produced it.
+
+    English: A page kept from its text layer counts as PyMuPDF. A page whose
+    text was replaced by Tesseract counts as Tesseract. Empty pages are
+    skipped, same as `extract_pdf_pages`.
+    中文: 沿用文字層的頁面算 PyMuPDF。文字被 Tesseract 取代的頁面算
+    Tesseract。空白頁略過，與 `extract_pdf_pages` 相同。
+    """
+
+    path = Path(pdf_path)
+    if not path.exists():
+        raise FileNotFoundError(f"PDF not found: {pdf_path}")
+
+    ocr_on = _ocr_enabled()
+    pages: list[tuple[int, str]] = []
+    text_pages = 0
+    ocr_pages = 0
+    with fitz.open(path) as doc:
+        for page_idx, page in enumerate(doc, start=1):
+            text = page.get_text("text").strip()
+            used_ocr = False
+            if ocr_on and needs_ocr(page, text):
+                ocr_text = ocr_page(page)
+                if len(ocr_text) > len(text):
+                    logger.info("OCR read page %d of %s", page_idx, path.name)
+                    text = ocr_text
+                    used_ocr = True
+            if not text:
+                continue
+            pages.append((page_idx, text))
+            if used_ocr:
+                ocr_pages += 1
+            else:
+                text_pages += 1
+    return pages, _reader_summary(text_pages, ocr_pages)
+
+
 def extract_pdf_pages(pdf_path: str) -> list[tuple[int, str]]:
     """Extract plain text per page from a PDF.
 
@@ -85,20 +137,31 @@ def extract_pdf_pages(pdf_path: str) -> list[tuple[int, str]]:
     `OCR_LANGUAGE` 可指定語言，例如 `eng+chi_tra`）。
     """
 
-    path = Path(pdf_path)
-    if not path.exists():
-        raise FileNotFoundError(f"PDF not found: {pdf_path}")
+    pages, _summary = extract_pdf_pages_with_reader(pdf_path)
+    return pages
 
-    ocr_on = _ocr_enabled()
-    pages: list[tuple[int, str]] = []
+
+def reader_for_indexed_pages(pdf_path: str, page_numbers: set[int]) -> dict[str, object]:
+    """Label pages already in the index without running Tesseract again.
+
+    English: A stored page that still has no real text layer was read with
+    Tesseract. A stored page with a text layer was read with PyMuPDF.
+    中文: 已索引、卻仍沒有文字層的頁面是用 Tesseract 讀的。有文字層的頁面是
+    用 PyMuPDF 讀的。
+    """
+
+    path = Path(pdf_path)
+    if not path.exists() or not page_numbers:
+        return _reader_summary(0, 0)
+    text_pages = 0
+    ocr_pages = 0
     with fitz.open(path) as doc:
         for page_idx, page in enumerate(doc, start=1):
+            if page_idx not in page_numbers:
+                continue
             text = page.get_text("text").strip()
-            if ocr_on and needs_ocr(page, text):
-                ocr_text = ocr_page(page)
-                if len(ocr_text) > len(text):
-                    logger.info("OCR read page %d of %s", page_idx, path.name)
-                    text = ocr_text
-            if text:
-                pages.append((page_idx, text))
-    return pages
+            if needs_ocr(page, text):
+                ocr_pages += 1
+            else:
+                text_pages += 1
+    return _reader_summary(text_pages, ocr_pages)

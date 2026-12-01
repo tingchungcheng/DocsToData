@@ -28,7 +28,7 @@ from backend.auth import (
 )
 from backend.runtime_paths import app_data_dir, is_lambda
 from backend import doc_report, naming, projects_store, tasks_store, workspace
-from rag.pdf_parser import extract_pdf_pages
+from rag.pdf_parser import extract_pdf_pages, reader_for_indexed_pages
 from rag.evaluation import compute_retrieval_metrics, judge_generation
 from rag.pipeline import RagPipeline
 from rag.route_intent import ROUTE_SYSTEM, build_route_prompt, parse_route
@@ -569,16 +569,37 @@ def list_document_details(
         )
         entry["chunks"] = int(entry["chunks"]) + 1
         entry["pages"].add(chunk.page)
+        if chunk.reader and "reader" not in entry:
+            entry["reader"] = chunk.reader
+            entry["text_pages"] = chunk.text_pages
+            entry["ocr_pages"] = chunk.ocr_pages
 
-    documents = [
-        {
-            "source": name,
-            "chunks": info["chunks"],
-            "pages": len(info["pages"]),
-            "original_name": info["original_name"],
-        }
-        for name, info in by_source.items()
-    ]
+    documents = []
+    for name, info in by_source.items():
+        pages = info["pages"]
+        reader = info.get("reader")
+        text_pages = info.get("text_pages")
+        ocr_pages = info.get("ocr_pages")
+        # Older indexes did not record the reader. The upload is still on
+        # disk, so label each stored page from its text layer.
+        if not reader:
+            upload = UPLOAD_DIR / f"{name}.pdf"
+            if upload.is_file():
+                summary = reader_for_indexed_pages(str(upload), set(pages))
+                reader = summary["reader"]
+                text_pages = summary["text_pages"]
+                ocr_pages = summary["ocr_pages"]
+        documents.append(
+            {
+                "source": name,
+                "chunks": info["chunks"],
+                "pages": len(pages),
+                "original_name": info["original_name"],
+                "reader": reader,
+                "text_pages": text_pages,
+                "ocr_pages": ocr_pages,
+            }
+        )
 
     return {"status": "ok", "provider": provider, "documents": documents, "count": len(documents)}
 

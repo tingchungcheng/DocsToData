@@ -32,6 +32,13 @@ class Chunk:
     # SHA-256 of the uploaded file's bytes, so an identical re-upload is
     # recognised and skipped instead of indexed again as a new -vN copy.
     file_hash: str | None = None
+    # How this document's pages were read: pymupdf, tesseract, or mixed.
+    # text_pages and ocr_pages are counts for the whole document, copied
+    # onto each of its chunks so the library can show them without reopening
+    # the PDF. Older indexes leave these empty.
+    reader: str | None = None
+    text_pages: int | None = None
+    ocr_pages: int | None = None
 
 
 @dataclass

@@ -10,7 +10,7 @@ from rag.graph.intent import _CLASSIFY_SYSTEM
 from rag.graph.workflow import run_rag_graph
 from rag.llm_gateway import LLMGateway
 from rag.models import SearchHit, TokenUsage
-from rag.pdf_parser import extract_pdf_pages
+from rag.pdf_parser import extract_pdf_pages_with_reader
 from rag.retrieval import fuse_rrf, hybrid_retrieve, keyword_search, rerank
 from rag import teach_trace as tt
 from rag.vector_store import FaissStore
@@ -92,7 +92,7 @@ class BaseRagPipeline:
         trace = tt.TeachTrace("ingest") if teach else None
 
         t0 = time.perf_counter()
-        pages = extract_pdf_pages(pdf_path)
+        pages, reader = extract_pdf_pages_with_reader(pdf_path)
         source_name = Path(pdf_path).stem
         if trace:
             trace.meta["source"] = source_name
@@ -132,6 +132,9 @@ class BaseRagPipeline:
         for chunk in chunks:
             chunk.original_name = original_name or Path(pdf_path).name
             chunk.file_hash = file_hash
+            chunk.reader = reader["reader"] if isinstance(reader.get("reader"), str) else None
+            chunk.text_pages = int(reader["text_pages"])
+            chunk.ocr_pages = int(reader["ocr_pages"])
         if trace:
             trace.add(
                 "chunk",
@@ -188,6 +191,9 @@ class BaseRagPipeline:
             "replaced_chunks": removed,
             "total_documents": len(store.list_sources()),
             "chunking_strategy": strategy,
+            "reader": reader["reader"],
+            "text_pages": reader["text_pages"],
+            "ocr_pages": reader["ocr_pages"],
         }
         if trace:
             stats["teach"] = trace.to_dict()

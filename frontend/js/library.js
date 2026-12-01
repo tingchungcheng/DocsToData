@@ -4,7 +4,7 @@
 
 import { api } from "./api.js";
 import { blockIfGuest, getGuestData, isGuest } from "./guest.js";
-import { getLanguage, t } from "./i18n.js";
+import { getLanguage, readerText, readerTip, t } from "./i18n.js";
 import { motionAllowed, pageSwap, zoomFromRect } from "./motion.js";
 import { currentProvider, onProviderChange } from "./state.js";
 import { showToast } from "./toast.js";
@@ -177,7 +177,19 @@ function renderCard(doc, i) {
 
   const stats = document.createElement("div");
   stats.className = "library-doc-stats";
-  stats.innerHTML = `<span>${doc.pages} page${doc.pages === 1 ? "" : "s"}</span><span>${doc.chunks} chunk${doc.chunks === 1 ? "" : "s"}</span>`;
+  const pageCount = document.createElement("span");
+  pageCount.textContent = `${doc.pages} page${doc.pages === 1 ? "" : "s"}`;
+  const chunkCount = document.createElement("span");
+  chunkCount.textContent = `${doc.chunks} chunk${doc.chunks === 1 ? "" : "s"}`;
+  stats.append(pageCount, chunkCount);
+  const readWith = readerText(doc);
+  if (readWith) {
+    const badge = document.createElement("span");
+    badge.className = `reader-badge reader-${doc.reader}`;
+    badge.textContent = readWith;
+    badge.title = readerTip(doc);
+    stats.appendChild(badge);
+  }
 
   const actions = document.createElement("div");
   actions.className = "library-doc-actions";
@@ -286,6 +298,12 @@ function renderHeader(modal, doc, report) {
     el("span", "", `${pages} page${pages === 1 ? "" : "s"}`),
     el("span", "", `${report?.chunks ?? doc.chunks} chunk${(report?.chunks ?? doc.chunks) === 1 ? "" : "s"}`)
   );
+  const readWith = readerText(doc);
+  if (readWith) {
+    const badge = el("span", `reader-badge reader-${doc.reader}`, readWith);
+    badge.title = readerTip(doc);
+    meta.appendChild(badge);
+  }
   header.append(top, title, meta);
 }
 
@@ -360,6 +378,8 @@ function renderBody(body, doc, report, state, onRegenerate = null) {
     [t("docReport.original"), doc.original_name || report?.original_name || doc.source],
     [t("docReport.storedAs"), doc.source],
   ];
+  const readWith = readerText(doc);
+  if (readWith) rows.push([t("docReport.reader"), readWith]);
   if (report?.indexed_at) rows.push([t("docReport.indexed"), formatDate(report.indexed_at)]);
   if (words != null) {
     rows.push([t("docReport.size"), t("docReport.sizeValue", { pages: report.pages, chunks: report.chunks, words: words.toLocaleString() })]);

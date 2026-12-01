@@ -1017,12 +1017,20 @@ select {
 }
 
 .typing {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  max-width: min(100%, 460px);
   padding: 10px 14px;
   border-radius: 14px;
   background: var(--color-surface-muted);
+}
+
+.typing-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .typing .dot {
@@ -1045,6 +1053,30 @@ select {
   font-size: 12.5px;
   color: var(--color-text-muted);
   margin-left: 6px;
+}
+
+.typing-rail {
+  padding: 0;
+}
+
+.typing-rail .teach-rail-item {
+  cursor: default;
+}
+
+.typing-bar {
+  height: 3px;
+  border-radius: 999px;
+  background: var(--color-border);
+  overflow: hidden;
+}
+
+.typing-bar > span {
+  display: block;
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: var(--color-primary);
+  transition: width 0.45s var(--ease-standard);
 }
 
 /* Extraction result card */
@@ -2786,9 +2818,45 @@ select {
 
 .library-doc-stats {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 14px;
   font-size: 12px;
   color: var(--color-text-muted);
+}
+
+.reader-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.reader-pymupdf {
+  border-color: transparent;
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.reader-tesseract {
+  border-color: transparent;
+  background: #efe4cf;
+  color: #7a4e12;
+}
+
+:root[data-theme="dark"] .reader-tesseract {
+  background: rgba(224, 177, 90, 0.18);
+  color: #e0b15a;
+}
+
+.reader-mixed {
+  border-color: transparent;
+  background: var(--color-surface-muted);
+  color: var(--color-text);
 }
 
 .library-doc-actions {

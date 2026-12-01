@@ -41,6 +41,18 @@ const en = {
   "chat.noDocs": "No PDFs yet. Attach at least one with the paperclip first.",
   "chat.noneSelected": "Pick at least one PDF in the document list first.",
   "chat.uploading": "Reading {count} PDF(s) into the local index…",
+  "chat.thinkingLocal": "Thinking locally…",
+  "chat.thinking": "Thinking…",
+  "chat.step.read": "Read PDFs",
+  "chat.step.choose": "Choose a tool",
+  "chat.step.search": "Search",
+  "chat.step.write": "Write the answer",
+  "chat.step.board": "Update the board",
+  "chat.step.readPdf": "Read the PDF",
+  "chat.step.tokens": "Tokens",
+  "chat.step.chunks": "Chunks",
+  "chat.step.embed": "Embed",
+  "chat.step.save": "Save",
   "chat.ingested": "Indexed {source} · {pages} pages · {chunks} chunks",
   "chat.ingestedRenamed":
     "Indexed {source} (renamed from {original}) · {pages} pages · {chunks} chunks",
@@ -267,6 +279,13 @@ const en = {
   "library.renameCancel": "Cancel",
   "library.renameLabel": "New name for {name}",
   "library.original": "Uploaded as {name}",
+  "reader.pymupdf": "PyMuPDF",
+  "reader.tesseract": "Tesseract OCR",
+  "reader.mixed": "PyMuPDF {text} · Tesseract {ocr}",
+  "reader.tip.pymupdf": "Text layer, read by PyMuPDF",
+  "reader.tip.tesseract": "Scanned pages, read by Tesseract OCR",
+  "reader.tip.mixed": "{text} pages from the text layer, {ocr} with Tesseract OCR",
+  "docReport.reader": "Read with",
   "library.renamed": 'Renamed to "{name}"',
   "library.renameFailed": "Couldn't rename the document",
   "eval.eyebrow": "Quality",
@@ -343,6 +362,18 @@ const zhTW = {
   "chat.noDocs": "還沒有 PDF，請先用迴紋針上傳至少一份。",
   "chat.noneSelected": "請先在文件清單中勾選至少一份 PDF。",
   "chat.uploading": "正在把 {count} 份 PDF 讀入本機索引…",
+  "chat.thinkingLocal": "正在本機思考…",
+  "chat.thinking": "正在思考…",
+  "chat.step.read": "讀文件",
+  "chat.step.choose": "選工具",
+  "chat.step.search": "搜尋",
+  "chat.step.write": "寫回答",
+  "chat.step.board": "更新看板",
+  "chat.step.readPdf": "讀 PDF",
+  "chat.step.tokens": "切詞",
+  "chat.step.chunks": "分段",
+  "chat.step.embed": "向量",
+  "chat.step.save": "儲存",
   "chat.ingested": "已索引 {source} · {pages} 頁 · {chunks} 段",
   "chat.ingestedRenamed":
     "已索引 {source}（原檔名 {original}）· {pages} 頁 · {chunks} 段",
@@ -556,6 +587,13 @@ const zhTW = {
   "library.renameCancel": "取消",
   "library.renameLabel": "{name} 的新名稱",
   "library.original": "上傳時的檔名：{name}",
+  "reader.pymupdf": "PyMuPDF",
+  "reader.tesseract": "Tesseract OCR",
+  "reader.mixed": "PyMuPDF {text} 頁 · Tesseract {ocr} 頁",
+  "reader.tip.pymupdf": "文字層，由 PyMuPDF 讀取",
+  "reader.tip.tesseract": "掃描頁，由 Tesseract OCR 讀取",
+  "reader.tip.mixed": "{text} 頁來自文字層，{ocr} 頁由 Tesseract OCR 讀取",
+  "docReport.reader": "讀取方式",
   "library.renamed": "已改名為「{name}」",
   "library.renameFailed": "無法重新命名文件",
   "eval.eyebrow": "品質",
@@ -625,6 +663,18 @@ const zhCN = {
   "chat.noDocs": "还没有 PDF，请先用回形针上传至少一份。",
   "chat.noneSelected": "请先在文档列表中勾选至少一份 PDF。",
   "chat.uploading": "正在把 {count} 份 PDF 读入本地索引…",
+  "chat.thinkingLocal": "正在本地思考…",
+  "chat.thinking": "正在思考…",
+  "chat.step.read": "读文档",
+  "chat.step.choose": "选工具",
+  "chat.step.search": "搜索",
+  "chat.step.write": "写回答",
+  "chat.step.board": "更新看板",
+  "chat.step.readPdf": "读 PDF",
+  "chat.step.tokens": "切词",
+  "chat.step.chunks": "分段",
+  "chat.step.embed": "向量",
+  "chat.step.save": "保存",
   "chat.ingested": "已索引 {source} · {pages} 页 · {chunks} 段",
   "chat.ingestedRenamed":
     "已索引 {source}（原文件名 {original}）· {pages} 页 · {chunks} 段",
@@ -737,6 +787,13 @@ const zhCN = {
   "library.renameCancel": "取消",
   "library.renameLabel": "{name} 的新名称",
   "library.original": "上传时的文件名：{name}",
+  "reader.pymupdf": "PyMuPDF",
+  "reader.tesseract": "Tesseract OCR",
+  "reader.mixed": "PyMuPDF {text} 页 · Tesseract {ocr} 页",
+  "reader.tip.pymupdf": "文字层，由 PyMuPDF 读取",
+  "reader.tip.tesseract": "扫描页，由 Tesseract OCR 读取",
+  "reader.tip.mixed": "{text} 页来自文字层，{ocr} 页由 Tesseract OCR 读取",
+  "docReport.reader": "读取方式",
   "library.renamed": "已重命名为“{name}”",
   "library.renameFailed": "无法重命名文档",
   "library.upload": "+ 上传 PDF",
@@ -879,6 +936,22 @@ export function setLanguage(lang) {
 
 export function getLanguage() {
   return current;
+}
+
+/** Short label for how a PDF was read. Empty when the reader is unknown. */
+export function readerText(doc) {
+  const reader = doc?.reader;
+  if (reader === "pymupdf" || reader === "tesseract") return t(`reader.${reader}`);
+  if (reader === "mixed") return t("reader.mixed", { text: doc.text_pages || 0, ocr: doc.ocr_pages || 0 });
+  return "";
+}
+
+/** One sentence explaining that label. */
+export function readerTip(doc) {
+  const reader = doc?.reader;
+  if (reader === "mixed") return t("reader.tip.mixed", { text: doc.text_pages || 0, ocr: doc.ocr_pages || 0 });
+  if (reader === "pymupdf" || reader === "tesseract") return t(`reader.tip.${reader}`);
+  return "";
 }
 
 export function t(key, vars = {}) {
