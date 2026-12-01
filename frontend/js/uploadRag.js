@@ -21,7 +21,7 @@ import { getAccessToken } from "./auth.js";
 import { DOC_TYPES, MENU_COMMANDS, findCommand, guessDocType, parseCommand, parseJsonAnswer, parseTaskAction, projectFromDocuments } from "./commands.js";
 import { API_BASE_URL } from "./config.js";
 import { blockIfGuest, getGuestData, isGuest } from "./guest.js";
-import { getLanguage, t } from "./i18n.js";
+import { getLanguage, readerText, t } from "./i18n.js";
 import { renderMarkdown } from "./markdown.js";
 import { goToView } from "./nav.js";
 import { ensureProjectsLoaded, listProjects, upsertProjectFromPlan } from "./projects.js";
@@ -692,7 +692,15 @@ function system(text) {
   return addMessage({ role: "system", text });
 }
 
-function addTyping() {
+const TYPING_TRACKS = {
+  ask: ["read", "choose", "search", "write"],
+  report: ["read", "search", "write"],
+  board: ["read", "choose", "board"],
+  ingest: ["readPdf", "tokens", "chunks", "embed", "save"],
+};
+
+function addTyping(track = "report") {
+  const ids = [...(TYPING_TRACKS[track] || TYPING_TRACKS.report)];
   const row = document.createElement("div");
   row.className = "msg-bot typing-row";
   const avatar = document.createElement("img");
@@ -701,15 +709,99 @@ function addTyping() {
   avatar.alt = "";
   const bubble = document.createElement("div");
   bubble.className = "typing";
-  bubble.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
+  const head = document.createElement("div");
+  head.className = "typing-head";
+  head.innerHTML = '<span class="dot"></span><span class="dot"></span><span class="dot"></span>';
   const label = document.createElement("span");
   label.className = "typing-label";
-  label.textContent = currentProvider() === "ollama" ? "Thinking locally…" : "Thinking…";
-  bubble.appendChild(label);
+  label.textContent = t(currentProvider() === "ollama" ? "chat.thinkingLocal" : "chat.thinking");
+  head.appendChild(label);
+  const rail = document.createElement("ol");
+  rail.className = "teach-rail typing-rail";
+  const chips = ids.map((id, i) => {
+    const chip = document.createElement("li");
+    chip.className = "teach-rail-item";
+    const num = document.createElement("span");
+    num.className = "teach-rail-num";
+    num.textContent = String(i + 1);
+    const name = document.createElement("span");
+    name.className = "teach-rail-label";
+    name.textContent = t(`chat.step.${id}`);
+    chip.append(num, name);
+    rail.appendChild(chip);
+    return chip;
+  });
+  const bar = document.createElement("div");
+  bar.className = "typing-bar";
+  bar.setAttribute("role", "progressbar");
+  bar.setAttribute("aria-valuemin", "0");
+  bar.setAttribute("aria-valuemax", String(ids.length));
+  const fill = document.createElement("span");
+  bar.appendChild(fill);
+  bubble.append(head, rail, bar);
   row.append(avatar, bubble);
   messagesEl.appendChild(row);
   messageIn(row);
   scrollToBottom();
+
+  let index = 0;
+  let ceiling = track === "ask" ? 1 : ids.length - 1;
+  const paint = (next) => {
+    index = Math.max(0, Math.min(next, ids.length - 1));
+    chips.forEach((chip, i) => {
+      chip.classList.toggle("is-done", i < index);
+      chip.classList.toggle("is-active", i === index);
+      chip.classList.toggle("is-pending", i > index);
+    });
+    fill.style.width = `${((index + 0.4) / ids.length) * 100}%`;
+    bar.setAttribute("aria-valuemax", String(ids.length));
+    bar.setAttribute("aria-valuenow", String(index + 1));
+    bar.setAttribute("aria-label", t(`chat.step.${ids[index]}`));
+  };
+  const buildChips = () => {
+    chips.length = 0;
+    rail.replaceChildren();
+    ids.forEach((id, i) => {
+      const chip = document.createElement("li");
+      chip.className = "teach-rail-item";
+      const num = document.createElement("span");
+      num.className = "teach-rail-num";
+      num.textContent = String(i + 1);
+      const name = document.createElement("span");
+      name.className = "teach-rail-label";
+      name.textContent = t(`chat.step.${id}`);
+      chip.append(num, name);
+      rail.appendChild(chip);
+      chips.push(chip);
+    });
+  };
+  paint(0);
+  const timer = window.setInterval(() => {
+    if (index < ceiling) paint(index + 1);
+  }, 1400);
+  // Move to this step, and let the bar walk one step further on its own.
+  row.advance = (step) => {
+    ceiling = Math.max(ceiling, Math.min(step, ids.length - 1));
+    paint(Math.max(index, step));
+  };
+  // The long model call has started. Walk through to the last step while it runs.
+  row.release = (step) => {
+    ceiling = ids.length - 1;
+    paint(Math.max(index, step));
+  };
+  row.use = (name, step) => {
+    const next = TYPING_TRACKS[name];
+    if (!next) return;
+    ids.splice(0, ids.length, ...next);
+    buildChips();
+    ceiling = ids.length - 1;
+    paint(step);
+  };
+  const nativeRemove = row.remove.bind(row);
+  row.remove = () => {
+    window.clearInterval(timer);
+    nativeRemove();
+  };
   return row;
 }
 
@@ -912,7 +1004,6 @@ async function routeTurn(text, signal) {
   await ensureProjectsLoaded();
   const projects = listProjects();
   const { documents, search } = routeDocuments();
-  const typing = addTyping();
   try {
     const data = await api.post(
       "/route",
@@ -931,30 +1022,36 @@ async function routeTurn(text, signal) {
   } catch (err) {
     if (signal?.aborted) throw err;
     return null;
-  } finally {
-    typing.remove();
   }
 }
 
-async function runTool(cmd, text, signal, retry = null, routed = false) {
+async function runTool(cmd, text, signal, retry = null, routed = false, typing = null) {
+  const mine = typing == null;
+  try {
   if (!routed && !retry && !isGuest() && (cmd.task || cmd.id === "ask")) {
+    typing = typing || addTyping("ask");
+    typing.advance(1);
     const decision = await routeTurn(text, signal);
     if (decision?.intent === "task" && decision.action) {
+      typing.use("board", 2);
       await finishTask(decision.action);
       return;
     }
     if (decision?.intent === "summarize" || decision?.intent === "compare") {
       const next = findCommand(decision.intent);
       if (next) {
-        await runTool(next, text, signal, null, true);
+        typing.release(2);
+        await runTool(next, text, signal, null, true, typing);
         return;
       }
     }
     if (cmd.task && decision?.intent === "qa") {
-      await runTool(findCommand("ask"), text, signal, null, true);
+      typing.release(2);
+      await runTool(findCommand("ask"), text, signal, null, true, typing);
       return;
     }
     if (cmd.task) {
+      typing.use("board", 2);
       await runTaskTool(cmd, text);
       return;
     }
@@ -989,15 +1086,14 @@ async function runTool(cmd, text, signal, retry = null, routed = false) {
     beginTeach("query");
   }
 
-  const typing = addTyping();
+  if (!typing) typing = addTyping("report");
+  else typing.release(2);
   let data;
   try {
     data = await api.post("/query", payload, { signal });
   } catch (err) {
     if (teach) failTeach(signal?.aborted ? t("chat.stopped") : err.message);
     throw err;
-  } finally {
-    typing.remove();
   }
   const answer = data.answer || "(no answer)";
   const trace = data.teach || null;
@@ -1050,6 +1146,9 @@ async function runTool(cmd, text, signal, retry = null, routed = false) {
   }
 
   addMessage({ role: "bot", command: cmd.id, text: answer, teach: trace, used });
+  } finally {
+    if (mine && typing) typing.remove();
+  }
 }
 
 /** Turn the #plan JSON into the chat answer. */
@@ -1339,7 +1438,7 @@ async function ingestFiles(fileList) {
 
   system(t("chat.uploading", { count: files.length }));
   if (teach) beginTeach("ingest");
-  const typing = addTyping();
+  const typing = addTyping("ingest");
   let reselect = [];
   try {
     const token = getAccessToken();
@@ -1358,14 +1457,15 @@ async function ingestFiles(fileList) {
     for (const item of ingested) {
       if (item.doc_type) docTypes[item.source] = item.doc_type;
       const renamed = item.original_name && item.original_name.replace(/\.[^.]+$/, "") !== item.source;
+      const readWith = readerText(item);
       addMessage({
         role: "system",
-        text: t(renamed ? "chat.ingestedRenamed" : "chat.ingested", {
+        text: `${t(renamed ? "chat.ingestedRenamed" : "chat.ingested", {
           source: item.source,
           original: item.original_name,
           pages: item.pages,
           chunks: item.chunks,
-        }),
+        })}${readWith ? ` · ${readWith}` : ""}`,
         teach: item.teach || null,
       });
     }
