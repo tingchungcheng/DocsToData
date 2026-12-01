@@ -4,7 +4,7 @@ DocsToData lets you chat with your PDFs (quotations, purchase orders, invoices, 
 
 ## Interface
 
-These are the screens at http://localhost:8000/.
+These are the screens at localhost: http://localhost:8000/. Will later pop into a workable website.
 
 ### Chat
 
