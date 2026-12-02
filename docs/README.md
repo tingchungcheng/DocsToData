@@ -1,6 +1,6 @@
 # DocsToData
 
-DocsToData lets you chat with your PDFs (quotations, purchase orders, invoices, project requests) and keep the answers, projects, and tasks as files on your own computer. It runs on your machine with local Ollama models by default. OpenAI is optional and still uses those same folders.
+DocsToData lets you chat with your PDFs (quotations, purchase orders, invoices, project requests), route the action according to input (call different tools), and keep the answers, projects, and tasks as files on your own computer (~Cloud in progress). It runs on your machine with local Ollama models by default. OpenAI is optional and still uses those same folders.
 
 ## Interface
 
